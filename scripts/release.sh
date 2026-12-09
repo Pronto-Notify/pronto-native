@@ -451,9 +451,11 @@ Only make changes that are necessary. Keep the existing structure and style of e
             if ! create-dmg \
                 --volname "Pronto" \
                 --no-internet-enable \
-                --sandbox-safe \
+                --window-pos 200 120 \
+                --window-size 500 320 \
                 --icon-size 128 \
                 --icon "Pronto.app" 130 150 \
+                --hide-extension "Pronto.app" \
                 --app-drop-link 370 150 \
                 "$dmg_path" \
                 "$app_dir"; then
@@ -619,7 +621,7 @@ cask "${CASK_NAME}" do
   desc "Menu bar app for monitoring GitHub pull requests"
   homepage "https://prontonotify.com/native"
 
-  # Pronto updates itself (tauri updater); keeps `brew upgrade` from fighting it
+  # Pronto updates itself (tauri updater), so brew upgrade leaves it alone
   auto_updates true
   depends_on :macos
 
@@ -638,6 +640,14 @@ cask "${CASK_NAME}" do
   ]
 end
 EOF
+
+    # The template is an unquoted heredoc (it interpolates version/url/sha), so
+    # a stray backtick or $( ) in it would execute. Refuse to publish a cask
+    # that isn't valid Ruby.
+    if ! ruby -c "$cask_file" > /dev/null; then
+        log_error "Generated cask is not valid Ruby: $cask_file (not pushed)"
+        exit 1
+    fi
 
     # Commit and push
     git -C "$HOMEBREW_TAP_DIR" add "Casks/${CASK_NAME}.rb"
