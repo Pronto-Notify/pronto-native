@@ -46,5 +46,13 @@
       "signingIdentity": "Developer ID Application: Sandro Guerreiro (KYY397V42A)",
       "entitlements": null
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE0QkE3NTY2RDUyRDZBMTYKUldRV2FpM1Zablc2cEtBMXg4VGk0NWlkOERxcEdXNzNNS2t2ZUdsRXVoemh1OVc3OVVTTndrSUoK",
+      "endpoints": [
+        "https://github.com/pronto-notify/pronto-native/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

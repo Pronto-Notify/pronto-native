@@ -82,8 +82,7 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     },
     notify_on_merged: true,
     notify_on_closed: false,
-    homebrew_check_enabled: false,
-    homebrew_check_interval_secs: 3600,
+    auto_update_enabled: true,
     notification_sound: true,
     ...overrides,
   };

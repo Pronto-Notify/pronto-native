@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { FetchResult, WorkflowStatus, TabName, Settings, NotifyData, HomebrewStatus } from "./types";
+import type { FetchResult, WorkflowStatus, TabName, Settings, NotifyData } from "./types";
+import { initUpdateIndicator } from "./updates";
 import {
   currentAttentionUrls,
   setCurrentAttentionUrls,
@@ -205,49 +206,6 @@ function updatePollStatus() {
     const mins = Math.floor(Math.abs(remaining) / 60);
     el.textContent = mins > 0 ? `Last checked ${mins}m ago` : `Last checked just now`;
   }
-}
-
-// ── Homebrew update indicator ─────────────────────────────────────────────────
-
-function updateBrewIndicator(status: HomebrewStatus | null) {
-  const indicator = document.getElementById("brew-indicator")!;
-  if (!status || !status.update_available) {
-    indicator.style.display = "none";
-    return;
-  }
-
-  indicator.innerHTML = `↑ v${status.latest_version}`;
-  indicator.style.display = "";
-  const installedVer = status.installed_version.replace(/\.?upgrading/i, "");
-  indicator.title = `Update available: ${installedVer} → ${status.latest_version}`;
-
-  indicator.onclick = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const originalHtml = indicator.innerHTML;
-    indicator.classList.add("updating");
-    indicator.style.pointerEvents = "none";
-
-    let dotCount = 0;
-    const dotInterval = setInterval(() => {
-      dotCount = (dotCount % 3) + 1;
-      indicator.innerHTML = "⟳ Updating" + ".".repeat(dotCount);
-    }, 400);
-
-    invoke("update_brew").then(() => {
-      // Update will trigger app restart
-    }).catch((err) => {
-      console.error("Brew update failed:", err);
-      clearInterval(dotInterval);
-      indicator.classList.remove("updating");
-      indicator.innerHTML = originalHtml;
-      indicator.style.pointerEvents = "auto";
-      // Fallback to clipboard
-      navigator.clipboard.writeText("brew update && brew upgrade --cask pronto").catch(() => {
-        console.error("Failed to copy to clipboard");
-      });
-    });
-  };
 }
 
 // ── Keyboard focus ────────────────────────────────────────────────────────────
@@ -598,16 +556,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     updatePollStatus();
   });
 
-  // Homebrew update indicator
-  invoke<HomebrewStatus | null>("get_brew_status").then((status) => {
-    updateBrewIndicator(status);
-  }).catch(() => {
-    // Silently fail if brew status can't be fetched
-  });
-
-  await listen<HomebrewStatus>("brew-updated", (event) => {
-    updateBrewIndicator(event.payload);
-  });
+  await initUpdateIndicator();
 
   // Nav tab buttons
   document.querySelectorAll("#main-nav .nav-item[data-tab]").forEach((btn) => {

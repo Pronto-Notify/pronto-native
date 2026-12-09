@@ -42,4 +42,5 @@ objc2-core-foundation = "0.3"
 objc2-user-notifications = { version = "0.3.2", features = ["UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationAction", "UNNotificationCategory", "UNNotificationSettings", "block2"] }
 block2 = "0.6.2"
 objc2-foundation = "0.3.2"
+tauri-plugin-updater = "2"
 

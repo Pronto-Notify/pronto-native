@@ -228,7 +228,7 @@ export function renderDevStates(): string {
       <button class="dev-trigger-notif" data-kind="attention" style="${replayBtnStyle} font-size: 11px; padding: 4px 12px;">PR attention</button>
       <button class="dev-trigger-notif" data-kind="workflow" style="${replayBtnStyle} font-size: 11px; padding: 4px 12px;">Workflow</button>
       <button class="dev-trigger-notif" data-kind="error" style="${replayBtnStyle} font-size: 11px; padding: 4px 12px;">Error</button>
-      <button class="dev-trigger-notif" data-kind="brew_update" style="${replayBtnStyle} font-size: 11px; padding: 4px 12px;">Update</button>
+      <button class="dev-trigger-notif" data-kind="update" style="${replayBtnStyle} font-size: 11px; padding: 4px 12px;">Update</button>
       <button class="dev-trigger-notif" data-kind="watch" style="${replayBtnStyle} font-size: 11px; padding: 4px 12px;">Watch</button>
     </div>
   `);

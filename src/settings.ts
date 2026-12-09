@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Settings, NotificationPreferences, HomebrewStatus } from "./types";
+import type { Settings, NotificationPreferences } from "./types";
+import { updatesSettingsHtml, bindUpdatesSettings } from "./updates";
 import { setActiveTab } from "./tabs";
 import {
   favoriteOrgs,
@@ -53,9 +54,8 @@ let _notifPrefsWatched: NotificationPreferences = defaultNotifPrefs();
 let _notifyOnMerged: boolean = true;
 let _notifyOnClosed: boolean = false;
 
-// ── Homebrew check preferences ────────────────────────────────────────────
-let _brewCheckEnabled: boolean = false;
-let _brewCheckIntervalSecs: number = 14400;
+// ── Self-update preference ────────────────────────────────────────────────
+let _autoUpdateEnabled: boolean = true;
 
 // ── Popup screen preference ──────────────────────────────────────────────
 let _popupScreen: string = "primary";
@@ -75,8 +75,7 @@ export function loadNotifPrefsFromSettings(s: Settings) {
   _notifPrefsWatched = { ...defaultNotifPrefs(), ...s.notification_prefs_watched };
   _notifyOnMerged = s.notify_on_merged ?? true;
   _notifyOnClosed = s.notify_on_closed ?? false;
-  _brewCheckEnabled = s.homebrew_check_enabled ?? false;
-  _brewCheckIntervalSecs = s.homebrew_check_interval_secs ?? 14400;
+  _autoUpdateEnabled = s.auto_update_enabled ?? true;
   _popupScreen = s.popup_screen ?? "primary";
   _autoWatchCommentedPrs = s.auto_watch_commented_prs ?? true;
 }
@@ -145,8 +144,7 @@ export async function autoSaveSettings() {
     notification_prefs_watched: { ..._notifPrefsWatched },
     notify_on_merged: _notifyOnMerged,
     notify_on_closed: _notifyOnClosed,
-    homebrew_check_enabled: _brewCheckEnabled,
-    homebrew_check_interval_secs: _brewCheckIntervalSecs,
+    auto_update_enabled: _autoUpdateEnabled,
     popup_screen: _popupScreen,
     notification_sound: _notificationSound,
     notification_volume: _notificationVolume,
@@ -753,88 +751,11 @@ export async function showSettings(initialTab?: string, focusId?: string) {
         break;
 
       case "updates":
-        contentArea.innerHTML = `
-          <div class="settings-section">
-            <div class="settings-section-title">Homebrew Updates</div>
-            <div class="settings-group">
-              <label class="settings-label">
-                <div>
-                  <span>Check for Pronto updates</span>
-                  <div class="settings-hint">Check Homebrew Cask for newer versions of Pronto</div>
-                </div>
-                <input type="checkbox" id="setting-brew-enabled" class="settings-toggle"${_brewCheckEnabled ? " checked" : ""} />
-              </label>
-            </div>
-            <div class="settings-group" id="brew-interval-group"${_brewCheckEnabled ? "" : ' style="display:none"'}>
-              <label class="settings-label">Check interval</label>
-              <select id="setting-brew-interval" class="settings-select">
-                <option value="3600"${_brewCheckIntervalSecs === 3600 ? " selected" : ""}>1 hour</option>
-                <option value="14400"${_brewCheckIntervalSecs === 14400 ? " selected" : ""}>4 hours</option>
-                <option value="43200"${_brewCheckIntervalSecs === 43200 ? " selected" : ""}>12 hours</option>
-                <option value="86400"${_brewCheckIntervalSecs === 86400 ? " selected" : ""}>24 hours</option>
-              </select>
-            </div>
-            <div class="settings-group" style="margin-top: 12px;">
-              <label class="settings-label">
-                <div>
-                  <span>Check now</span>
-                  <div class="settings-hint" id="brew-check-result">Manually check for a new version</div>
-                </div>
-                <button id="btn-check-brew" class="settings-action-btn">Check</button>
-              </label>
-            </div>
-            <div class="settings-group" id="brew-note" style="margin-top: 4px; padding: 8px; background: rgba(107, 114, 128, 0.1); border-radius: 4px; font-size: 12px; color: #888;">
-              <div>Requires Homebrew installation. Updates appear in the footer.</div>
-            </div>
-          </div>
-        `;
+        contentArea.innerHTML = updatesSettingsHtml(_autoUpdateEnabled);
         setupEventListeners();
-        document.getElementById("setting-brew-enabled")!.addEventListener("change", (e) => {
-          const checked = (e.target as HTMLInputElement).checked;
-          _brewCheckEnabled = checked;
-          document.getElementById("brew-interval-group")!.style.display = checked ? "" : "none";
+        bindUpdatesSettings((enabled) => {
+          _autoUpdateEnabled = enabled;
           autoSaveSettings();
-        });
-        document.getElementById("setting-brew-interval")!.addEventListener("change", (e) => {
-          const value = parseInt((e.target as HTMLSelectElement).value);
-          _brewCheckIntervalSecs = value;
-          autoSaveSettings();
-        });
-        document.getElementById("btn-check-brew")!.addEventListener("click", async () => {
-          const btn = document.getElementById("btn-check-brew") as HTMLButtonElement;
-          const result = document.getElementById("brew-check-result")!;
-
-          if (btn.dataset.action === "install") {
-            btn.disabled = true;
-            btn.textContent = "Installing…";
-            invoke("update_brew").catch(() => {
-              btn.disabled = false;
-              btn.textContent = "Install";
-            });
-            return;
-          }
-
-          btn.disabled = true;
-          btn.textContent = "Checking…";
-          result.textContent = "Checking for updates…";
-          try {
-            const status = await invoke<HomebrewStatus>("check_brew_now");
-            if (!status.available) {
-              result.textContent = "Homebrew not found";
-              btn.textContent = "Check";
-            } else if (status.update_available) {
-              result.textContent = `v${status.latest_version} is available (installed: v${status.installed_version})`;
-              btn.textContent = "Install";
-              btn.dataset.action = "install";
-            } else {
-              result.textContent = "Up to date";
-              btn.textContent = "Check";
-            }
-          } catch {
-            result.textContent = "Check failed — is Homebrew installed?";
-            btn.textContent = "Check";
-          }
-          btn.disabled = false;
         });
         break;
 
