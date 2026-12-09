@@ -149,8 +149,7 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     },
     notify_on_merged: true,
     notify_on_closed: false,
-    homebrew_check_enabled: false,
-    homebrew_check_interval_secs: 14400,
+    auto_update_enabled: true,
     popup_screen: "primary",
     notification_sound: true,
     ...overrides,
@@ -216,8 +215,6 @@ describe("loadNotifPrefsFromSettings", () => {
       },
       notify_on_merged: false,
       notify_on_closed: true,
-      homebrew_check_enabled: true,
-      homebrew_check_interval_secs: 3600,
       popup_screen: "active",
     });
 
@@ -234,8 +231,6 @@ describe("loadNotifPrefsFromSettings", () => {
       use_native_notifications: undefined,
       notify_on_merged: undefined,
       notify_on_closed: undefined,
-      homebrew_check_enabled: undefined,
-      homebrew_check_interval_secs: undefined,
       popup_screen: undefined,
     } as unknown as Settings;
 
@@ -253,8 +248,6 @@ describe("loadNotifPrefsFromSettings", () => {
       use_native_notifications: false,
       notify_on_merged: false,
       notify_on_closed: true,
-      homebrew_check_enabled: true,
-      homebrew_check_interval_secs: 86400,
       popup_screen: "active",
     });
 
@@ -283,8 +276,6 @@ describe("loadNotifPrefsFromSettings", () => {
     expect(savedSettings.use_native_notifications).toBe(false);
     expect(savedSettings.notify_on_merged).toBe(false);
     expect(savedSettings.notify_on_closed).toBe(true);
-    expect(savedSettings.homebrew_check_enabled).toBe(true);
-    expect(savedSettings.homebrew_check_interval_secs).toBe(86400);
     expect(savedSettings.popup_screen).toBe("active");
   });
 
@@ -294,9 +285,8 @@ describe("loadNotifPrefsFromSettings", () => {
       use_native_notifications: undefined,
       notify_on_merged: undefined,
       notify_on_closed: undefined,
-      homebrew_check_enabled: undefined,
-      homebrew_check_interval_secs: undefined,
       popup_screen: undefined,
+      auto_update_enabled: undefined,
     } as unknown as Settings;
 
     loadNotifPrefsFromSettings(settings);
@@ -310,9 +300,8 @@ describe("loadNotifPrefsFromSettings", () => {
     expect(savedSettings.use_native_notifications).toBe(false);
     expect(savedSettings.notify_on_merged).toBe(true);
     expect(savedSettings.notify_on_closed).toBe(false);
-    expect(savedSettings.homebrew_check_enabled).toBe(false);
-    expect(savedSettings.homebrew_check_interval_secs).toBe(14400);
     expect(savedSettings.popup_screen).toBe("primary");
+    expect(savedSettings.auto_update_enabled).toBe(true);
   });
 });
 
@@ -730,44 +719,28 @@ describe("showSettings", () => {
 
   // ── Updates tab ─────────────────────────────────────────────────────────
 
-  it("updates tab: renders homebrew toggle and interval", async () => {
-    loadNotifPrefsFromSettings(makeSettings({
-      homebrew_check_enabled: true,
-      homebrew_check_interval_secs: 3600,
-    }));
-
+  it("updates tab: renders the auto-install toggle reflecting the setting", async () => {
+    loadNotifPrefsFromSettings(makeSettings({ auto_update_enabled: false }));
     await showSettings();
 
-    const updatesTab = document.querySelector('[data-tab="updates"]') as HTMLElement;
-    updatesTab.click();
+    (document.querySelector('[data-tab="updates"]') as HTMLElement).click();
     await vi.waitFor(() => {
-      expect(document.getElementById("setting-brew-enabled")).toBeTruthy();
+      expect(document.getElementById("setting-auto-update")).toBeTruthy();
     });
 
-    const brewEnabled = document.getElementById("setting-brew-enabled") as HTMLInputElement;
-    expect(brewEnabled.checked).toBe(true);
-
-    const intervalGroup = document.getElementById("brew-interval-group") as HTMLElement;
-    expect(intervalGroup.style.display).toBe("");
-
-    const intervalSelect = document.getElementById("setting-brew-interval") as HTMLSelectElement;
-    expect(intervalSelect.value).toBe("3600");
+    const toggle = document.getElementById("setting-auto-update") as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(document.getElementById("btn-check-update")).toBeTruthy();
   });
 
-  it("updates tab: toggling brew check shows/hides interval and auto-saves", async () => {
-    loadNotifPrefsFromSettings(makeSettings({ homebrew_check_enabled: false }));
+  it("updates tab: toggling auto-install persists auto_update_enabled", async () => {
+    loadNotifPrefsFromSettings(makeSettings({ auto_update_enabled: true }));
     await showSettings();
 
-    const updatesTab = document.querySelector('[data-tab="updates"]') as HTMLElement;
-    updatesTab.click();
+    (document.querySelector('[data-tab="updates"]') as HTMLElement).click();
     await vi.waitFor(() => {
-      expect(document.getElementById("setting-brew-enabled")).toBeTruthy();
+      expect(document.getElementById("setting-auto-update")).toBeTruthy();
     });
-
-    const brewEnabled = document.getElementById("setting-brew-enabled") as HTMLInputElement;
-    const intervalGroup = document.getElementById("brew-interval-group") as HTMLElement;
-
-    expect(intervalGroup.style.display).toBe("none");
 
     mockInvoke.mockClear();
     mockInvoke.mockImplementation((cmd: string) => {
@@ -775,12 +748,50 @@ describe("showSettings", () => {
       return Promise.resolve(undefined);
     });
 
-    brewEnabled.checked = true;
-    brewEnabled.dispatchEvent(new Event("change"));
+    const toggle = document.getElementById("setting-auto-update") as HTMLInputElement;
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event("change"));
 
-    expect(intervalGroup.style.display).toBe("");
     await vi.waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("update_settings", expect.anything());
+      const call = mockInvoke.mock.calls.find((c) => c[0] === "update_settings");
+      expect(call).toBeTruthy();
+      expect((call![1] as { settings: Settings }).settings.auto_update_enabled).toBe(false);
+    });
+  });
+
+  it("updates tab: Check now shows an available version and offers install", async () => {
+    loadNotifPrefsFromSettings(makeSettings());
+    await showSettings();
+
+    (document.querySelector('[data-tab="updates"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(document.getElementById("btn-check-update")).toBeTruthy();
+    });
+
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "check_update_now")
+        return Promise.resolve({
+          phase: "available",
+          current_version: "0.12.0",
+          latest_version: "0.13.0",
+          error: null,
+          checked_at: "2026-12-09T00:00:00Z",
+        });
+      return Promise.resolve(undefined);
+    });
+
+    const btn = document.getElementById("btn-check-update") as HTMLButtonElement;
+    btn.click();
+
+    await vi.waitFor(() => {
+      expect(document.getElementById("update-check-result")!.textContent).toContain("0.13.0");
+      expect(btn.textContent).toBe("Install & restart");
+    });
+
+    mockInvoke.mockClear();
+    btn.click();
+    await vi.waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("install_update");
     });
   });
 
@@ -1517,38 +1528,6 @@ describe("showSettings", () => {
       const updateCall = mockInvoke.mock.calls.find((c) => c[0] === "update_settings");
       expect(updateCall).toBeTruthy();
       expect((updateCall![1] as { settings: Settings }).settings.notify_on_closed).toBe(true);
-    });
-  });
-
-  // ── Updates tab - brew interval ─────────────────────────────────────────
-
-  it("updates tab: changing brew interval updates value and auto-saves", async () => {
-    loadNotifPrefsFromSettings(makeSettings({
-      homebrew_check_enabled: true,
-      homebrew_check_interval_secs: 14400,
-    }));
-    await showSettings();
-
-    const updatesTab = document.querySelector('[data-tab="updates"]') as HTMLElement;
-    updatesTab.click();
-    await vi.waitFor(() => {
-      expect(document.getElementById("setting-brew-interval")).toBeTruthy();
-    });
-
-    mockInvoke.mockClear();
-    mockInvoke.mockImplementation((cmd: string) => {
-      if (cmd === "get_settings") return Promise.resolve(makeSettings());
-      return Promise.resolve(undefined);
-    });
-
-    const intervalSelect = document.getElementById("setting-brew-interval") as HTMLSelectElement;
-    intervalSelect.value = "86400";
-    intervalSelect.dispatchEvent(new Event("change"));
-
-    await vi.waitFor(() => {
-      const updateCall = mockInvoke.mock.calls.find((c) => c[0] === "update_settings");
-      expect(updateCall).toBeTruthy();
-      expect((updateCall![1] as { settings: Settings }).settings.homebrew_check_interval_secs).toBe(86400);
     });
   });
 });

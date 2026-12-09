@@ -4,11 +4,13 @@ export interface NotifyData {
   message: string;
 }
 
-export interface HomebrewStatus {
-  available: boolean;
-  update_available: boolean;
-  installed_version: string;
-  latest_version: string;
+export type UpdatePhase = "up_to_date" | "available" | "installing" | "failed";
+
+export interface UpdateStatus {
+  phase: UpdatePhase;
+  current_version: string;
+  latest_version: string | null;
+  error: string | null;
   checked_at: string;
 }
 
@@ -175,8 +177,7 @@ export interface Settings {
   notification_prefs_watched: NotificationPreferences;
   notify_on_merged: boolean;
   notify_on_closed: boolean;
-  homebrew_check_enabled: boolean;
-  homebrew_check_interval_secs: number;
+  auto_update_enabled: boolean;
   popup_screen?: string;
   tab_order?: string[];
   notification_sound: boolean;

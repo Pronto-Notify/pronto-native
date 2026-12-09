@@ -84,10 +84,6 @@ fn default_global_watch() -> String {
     "Super+Ctrl+L".to_string()
 }
 
-fn default_homebrew_check_interval() -> u64 {
-    14400 // 4 hours
-}
-
 fn default_popup_screen() -> String {
     "primary".to_string()
 }
@@ -161,9 +157,7 @@ pub struct Settings {
     #[serde(default)]
     pub notify_on_closed: bool,
     #[serde(default = "default_true")]
-    pub homebrew_check_enabled: bool,
-    #[serde(default = "default_homebrew_check_interval")]
-    pub homebrew_check_interval_secs: u64,
+    pub auto_update_enabled: bool,
     #[serde(default = "default_popup_screen")]
     pub popup_screen: String,
     #[serde(default = "default_true")]
@@ -215,8 +209,7 @@ impl Default for Settings {
             },
             notify_on_merged: true,
             notify_on_closed: false,
-            homebrew_check_enabled: true,
-            homebrew_check_interval_secs: 14400,
+            auto_update_enabled: true,
             popup_screen: default_popup_screen(),
             notification_sound: true,
             notification_volume: 0.35,

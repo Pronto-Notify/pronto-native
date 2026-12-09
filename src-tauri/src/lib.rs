@@ -1,6 +1,6 @@
 pub mod auth;
 pub mod github;
-pub mod homebrew;
+pub mod updater;
 #[cfg(target_os = "macos")]
 pub mod macos_notify;
 pub mod notification;
@@ -63,8 +63,6 @@ pub struct AppState {
     pub viewer_avatar_url: Mutex<String>,
     pub pending_notifications: Mutex<Vec<NotifyData>>,
     pub notify_close_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
-    pub last_brew_status: Mutex<Option<homebrew::HomebrewStatus>>,
-    pub last_notified_brew_update: Mutex<bool>,
     pub cached_releases: Mutex<Option<Vec<github::Release>>>,
     /// Last-known tray icon frame per screen index, in AppKit logical points
     /// (bottom-left origin). Populated whenever a positioning lookup succeeds;
@@ -1015,7 +1013,7 @@ fn show_tray_notification(
 
     let timeout_ms: u64 = match kind {
         "error" => 7000,
-        "brew_update" => 8000,
+        "update" => 8000,
         _ => user_duration_ms,
     };
 
@@ -1061,7 +1059,7 @@ fn dev_trigger_notification(app: tauri::AppHandle, kind: Option<String>) {
     let (title, message): (&str, &str) = match kind.as_str() {
         "workflow" => ("Workflow failed", "ci.yml on main — build step exited 1"),
         "error" => ("Something went wrong", "Could not refresh PRs (sample error)"),
-        "brew_update" => ("Update available", "Pronto v9.9.9 — click to update"),
+        "update" => ("Update available", "Pronto 9.9.9 is ready to install"),
         "watch" => ("Now watching", "octocat/hello-world#1"),
         _ => ("PR needs attention", "octocat/hello-world#42 — 2 review comments"),
     };
@@ -1076,75 +1074,6 @@ fn play_sound(app: tauri::AppHandle, kind: Option<String>) {
         .unwrap_or(0.35);
     let sound_name = sound_for_kind(kind.as_deref().unwrap_or("attention"));
     play_system_sound(&app, sound_name, volume);
-}
-
-#[tauri::command]
-fn get_brew_status(app: tauri::AppHandle) -> Option<homebrew::HomebrewStatus> {
-    app.try_state::<AppState>().and_then(|state| {
-        state
-            .last_brew_status
-            .lock()
-            .ok()
-            .map(|guard| guard.clone())
-            .flatten()
-    })
-}
-
-#[tauri::command]
-async fn check_brew_now(app: tauri::AppHandle) -> Result<homebrew::HomebrewStatus, String> {
-    let status = tokio::task::spawn_blocking(homebrew::check_pronto_update_sync)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if let Some(state) = app.try_state::<AppState>() {
-        let should_notify = {
-            let prev_status = state.last_brew_status.lock().unwrap();
-            let prev_update_available = prev_status.as_ref().map(|s| s.update_available).unwrap_or(false);
-            let prev_notified = *state.last_notified_brew_update.lock().unwrap();
-            !prev_notified && status.update_available && !prev_update_available
-        };
-
-        if should_notify {
-            show_tray_notification(
-                &app,
-                "brew_update",
-                "attention",
-                "Homebrew Update Available",
-                &format!("Pronto {} is available", status.latest_version),
-            );
-            *state.last_notified_brew_update.lock().unwrap() = true;
-        }
-
-        if !status.update_available {
-            *state.last_notified_brew_update.lock().unwrap() = false;
-        }
-
-        *state.last_brew_status.lock().unwrap() = Some(status.clone());
-    }
-
-    let _ = app.emit("brew-updated", status.clone());
-    Ok(status)
-}
-
-#[tauri::command]
-async fn update_brew(app: tauri::AppHandle) -> Result<(), String> {
-    use std::process::Command;
-
-    let brew_path = homebrew::find_brew_binary().ok_or_else(|| "Homebrew not found".to_string())?;
-
-    Command::new(&brew_path)
-        .args(&["update"])
-        .output()
-        .map_err(|e| e.to_string())?;
-
-    Command::new(&brew_path)
-        .args(&["upgrade", "--cask", "pronto"])
-        .output()
-        .map_err(|e| e.to_string())?;
-
-    // Restart the app
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    app.restart()
 }
 
 #[tauri::command]
@@ -1366,7 +1295,7 @@ fn update_global_shortcuts(
                 if event.state != ShortcutState::Pressed {
                     return;
                 }
-                let kinds = ["attention", "workflow", "error", "brew_update", "watch"];
+                let kinds = ["attention", "workflow", "error", "update", "watch"];
                 let idx = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % kinds.len();
                 let kind = kinds[idx].to_string();
                 let h = handle.clone();
@@ -1516,98 +1445,13 @@ async fn poll_prs(app: tauri::AppHandle) {
     }
 }
 
-async fn poll_brew(app: tauri::AppHandle) {
-    use std::time::Instant;
-
-    // Exit early if brew binary not found
-    if homebrew::find_brew_binary().is_none() {
-        return;
-    }
-
-    let mut last_checked = Instant::now() - Duration::from_secs(14400); // check on first pass
-
-    loop {
-        let (enabled, interval) = {
-            let state = app.try_state::<AppState>();
-            let s = state.map(|st| {
-                let settings = st.settings.lock().unwrap();
-                (
-                    settings.homebrew_check_enabled,
-                    settings.homebrew_check_interval_secs,
-                )
-            });
-            match s {
-                Some((e, i)) => (e, i),
-                None => {
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    continue;
-                }
-            }
-        };
-
-        if enabled && last_checked.elapsed() >= Duration::from_secs(interval) {
-            let status = tokio::task::spawn_blocking(homebrew::check_pronto_update_sync)
-                .await
-                .unwrap_or_else(|_| homebrew::HomebrewStatus {
-                    available: false,
-                    update_available: false,
-                    installed_version: String::new(),
-                    latest_version: String::new(),
-                    checked_at: chrono::Utc::now().to_rfc3339(),
-                });
-
-            let Some(state) = app.try_state::<AppState>() else {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                continue;
-            };
-
-            // Check if we should notify
-            let should_notify = {
-                let prev_status = state.last_brew_status.lock().unwrap();
-                let prev_update_available = prev_status
-                    .as_ref()
-                    .map(|s| s.update_available)
-                    .unwrap_or(false);
-                let prev_notified = *state.last_notified_brew_update.lock().unwrap();
-
-                // Notify if transitioning from up-to-date to update-available
-                !prev_notified && status.update_available && !prev_update_available
-            };
-
-            if should_notify {
-                show_tray_notification(
-                    &app,
-                    "brew_update",
-                    "attention",
-                    "Homebrew Update Available",
-                    &format!("Pronto {} is available", status.latest_version),
-                );
-                *state.last_notified_brew_update.lock().unwrap() = true;
-            }
-
-            // Reset notification flag if update no longer available
-            if !status.update_available {
-                *state.last_notified_brew_update.lock().unwrap() = false;
-            }
-
-            // Store the status and emit update event
-            {
-                let mut last_status = state.last_brew_status.lock().unwrap();
-                *last_status = Some(status.clone());
-            }
-            let _ = app.emit("brew-updated", status);
-            last_checked = Instant::now();
-        }
-
-        tokio::time::sleep(Duration::from_secs(60)).await;
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_positioner::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdaterState::default())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
@@ -1626,9 +1470,9 @@ pub fn run() {
             update_global_shortcuts,
             get_notification_data,
             dismiss_notification,
-            get_brew_status,
-            check_brew_now,
-            update_brew,
+            updater::get_update_status,
+            updater::check_update_now,
+            updater::install_update,
             fetch_releases,
             check_version_update,
             play_sound,
@@ -1649,8 +1493,6 @@ pub fn run() {
                 viewer_avatar_url: Mutex::new(String::new()),
                 pending_notifications: Mutex::new(Vec::new()),
                 notify_close_tx: Mutex::new(None),
-                last_brew_status: Mutex::new(None),
-                last_notified_brew_update: Mutex::new(false),
                 cached_releases: Mutex::new(None),
                 tray_frame_cache: Mutex::new(HashMap::new()),
                 last_request_prs: Mutex::new(HashMap::new()),
@@ -1747,7 +1589,7 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                poll_brew(handle).await;
+                updater::poll_updates(handle).await;
             });
 
             // Fetch releases once at startup

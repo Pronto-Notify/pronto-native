@@ -12,8 +12,13 @@ NC='\033[0m' # No Color
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-HOMEBREW_TAP_DIR="$HOME/Code/homebrew-tap"
+HOMEBREW_TAP_DIR="${HOMEBREW_TAP_DIR:-$HOME/Code/pronto/homebrew-tap}"
 CASK_NAME="pronto"
+REPO="pronto-notify/pronto-native"
+# One binary for Apple Silicon + Intel (needs both rustup targets installed)
+BUILD_TARGET="universal-apple-darwin"
+BUNDLE_DIR="$PROJECT_ROOT/src-tauri/target/$BUILD_TARGET/release/bundle"
+ARCH_LABEL="universal"
 
 # Helper functions
 log_info() {
@@ -109,6 +114,35 @@ check_prerequisites() {
         fi
     done
 
+    # Updater signing key (signs the in-app update; losing it breaks auto-update)
+    if [ -z "$TAURI_SIGNING_PRIVATE_KEY_PATH" ] && [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+        log_error "Missing TAURI_SIGNING_PRIVATE_KEY_PATH (updater signing key, e.g. ~/.tauri/pronto-updater.key)"
+        exit 1
+    fi
+    if [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" ]; then
+        log_error "Missing TAURI_SIGNING_PRIVATE_KEY_PASSWORD (updater signing key password)"
+        exit 1
+    fi
+
+    # Prove the key + password actually sign, before anything is built or tagged
+    local probe_dir
+    probe_dir=$(mktemp -d)
+    echo "pronto updater key check" > "$probe_dir/probe"
+    if ! pnpm --dir "$PROJECT_ROOT" tauri signer sign "$probe_dir/probe" > /dev/null 2>&1 || [ ! -s "$probe_dir/probe.sig" ]; then
+        rm -rf "$probe_dir"
+        log_error "Updater signing key check failed (wrong TAURI_SIGNING_PRIVATE_KEY_PATH or _PASSWORD?)"
+        exit 1
+    fi
+    rm -rf "$probe_dir"
+
+    # Universal build needs both architectures
+    for target in aarch64-apple-darwin x86_64-apple-darwin; do
+        if ! rustup target list --installed | grep -q "^${target}$"; then
+            log_error "Missing Rust target $target. Run: rustup target add $target"
+            exit 1
+        fi
+    done
+
     log_success "All prerequisites met"
 }
 
@@ -142,7 +176,7 @@ bump_version_in_file() {
 # Check what's already been done
 check_completion_status() {
     local new_version=$1
-    local dmg_path="$PROJECT_ROOT/src-tauri/target/release/bundle/dmg/Pronto_${new_version}_aarch64.dmg"
+    local dmg_path="$BUNDLE_DIR/dmg/Pronto_${new_version}_${ARCH_LABEL}.dmg"
 
     local status=""
 
@@ -157,13 +191,17 @@ check_completion_status() {
     fi
 
     # Check if build artifacts exist with correct version
-    local app_plist="$PROJECT_ROOT/src-tauri/target/release/bundle/macos/Pronto.app/Contents/Info.plist"
+    local app_plist="$BUNDLE_DIR/macos/Pronto.app/Contents/Info.plist"
     if [ -f "$app_plist" ] && defaults read "$app_plist" CFBundleShortVersionString 2>/dev/null | grep -q "^${new_version}$"; then
         status="${status}3"
     fi
 
-    # Check if DMG was created
-    if [ -f "$dmg_path" ]; then
+    # Step 4 is done only when the DMG *and* the signed updater artifacts exist
+    # (signing runs last in step 4; a failure there must not let step 5 tag)
+    local updater_dir="$BUNDLE_DIR/updater"
+    local updater_tarball="$updater_dir/$(updater_tarball_name "$new_version")"
+    if [ -f "$dmg_path" ] && [ -s "$updater_tarball.sig" ] && [ -f "$updater_dir/latest.json" ] \
+        && grep -q "\"version\": \"$new_version\"" "$updater_dir/latest.json"; then
         status="${status}4"
     fi
 
@@ -361,7 +399,7 @@ Only make changes that are necessary. Keep the existing structure and style of e
             log_info "Step 3/8: Building Tauri app..."
             # Clean dist folder to ensure fresh frontend build
             rm -rf "$PROJECT_ROOT/dist"
-            if ! pnpm tauri build --bundles app; then
+            if ! pnpm tauri build --bundles app --target "$BUILD_TARGET"; then
                 log_error "Build failed. Resume with: $0 $new_version --force-from-step 3"
                 exit 1
             fi
@@ -371,9 +409,9 @@ Only make changes that are necessary. Keep the existing structure and style of e
 
     # Step 4: Notarize, staple, and create DMG
     if [ "$from_step" -le 4 ]; then
-        local app_path="$PROJECT_ROOT/src-tauri/target/release/bundle/macos/Pronto.app"
-        local dmg_filename="Pronto_${new_version}_aarch64.dmg"
-        local dmg_path="$PROJECT_ROOT/src-tauri/target/release/bundle/dmg/$dmg_filename"
+        local app_path="$BUNDLE_DIR/macos/Pronto.app"
+        local dmg_filename="Pronto_${new_version}_${ARCH_LABEL}.dmg"
+        local dmg_path="$BUNDLE_DIR/dmg/$dmg_filename"
         local dmg_dir="$(dirname "$dmg_path")"
 
         mkdir -p "$dmg_dir"
@@ -428,12 +466,17 @@ Only make changes that are necessary. Keep the existing structure and style of e
             # Copy DMG to project root
             cp "$dmg_path" "$PROJECT_ROOT/$dmg_filename"
             log_success "Copied DMG to project root: $PROJECT_ROOT/$dmg_filename"
+
+            # Updater artifact: built from the *stapled* app so updates pass Gatekeeper too
+            create_updater_artifacts "$new_version" "$app_path" "$release_notes"
         fi
     fi
 
-    # Set up DMG path for later steps
-    local dmg_filename="Pronto_${new_version}_aarch64.dmg"
-    local dmg_path="$PROJECT_ROOT/src-tauri/target/release/bundle/dmg/$dmg_filename"
+    # Set up artifact paths for later steps
+    local dmg_filename="Pronto_${new_version}_${ARCH_LABEL}.dmg"
+    local dmg_path="$BUNDLE_DIR/dmg/$dmg_filename"
+    local updater_dir="$BUNDLE_DIR/updater"
+    local updater_tarball="$updater_dir/$(updater_tarball_name "$new_version")"
 
     # Step 5: Create git tag and push
     if [ "$from_step" -le 5 ]; then
@@ -454,7 +497,18 @@ Only make changes that are necessary. Keep the existing structure and style of e
             log_info "Step 6/8: GitHub release already created, skipping..."
         else
             log_info "Step 6/8: Creating GitHub release..."
-            if ! gh release create "v$new_version" "$dmg_path" \
+            for artifact in "$updater_tarball" "$updater_tarball.sig" "$updater_dir/latest.json"; do
+                if [ ! -f "$artifact" ]; then
+                    log_error "Missing updater artifact: $artifact"
+                    log_error "Resume with: $0 $new_version --force-from-step 4"
+                    exit 1
+                fi
+            done
+            # Stable-named copy so the website can link releases/latest/download/Pronto.dmg
+            local stable_dmg="$updater_dir/Pronto.dmg"
+            cp "$dmg_path" "$stable_dmg"
+            if ! gh release create "v$new_version" -R "$REPO" \
+                "$dmg_path" "$stable_dmg" "$updater_tarball" "$updater_tarball.sig" "$updater_dir/latest.json" \
                 --title "Pronto v$new_version" \
                 --notes "$release_notes" 2>/dev/null; then
                 log_error "Failed to create GitHub release"
@@ -466,7 +520,7 @@ Only make changes that are necessary. Keep the existing structure and style of e
     fi
 
     # Get the release download URL
-    local release_url="https://github.com/sandroguerreiro/pronto/releases/download/v$new_version/$dmg_filename"
+    local release_url="https://github.com/$REPO/releases/download/v$new_version/$dmg_filename"
     log_info "Release URL: $release_url"
 
     # Step 7: Calculate SHA256 of DMG
@@ -484,6 +538,55 @@ Only make changes that are necessary. Keep the existing structure and style of e
         log_success "Homebrew tap updated"
         log_success "Release $new_version completed successfully!"
     fi
+}
+
+updater_tarball_name() {
+    echo "Pronto_${1}_${ARCH_LABEL}.app.tar.gz"
+}
+
+# Pack + sign the stapled app and write latest.json for tauri-plugin-updater.
+# Both darwin keys point at the same universal tarball.
+create_updater_artifacts() {
+    local version=$1
+    local app_path=$2
+    local notes=$3
+    local updater_dir="$BUNDLE_DIR/updater"
+    local tarball_name
+    tarball_name=$(updater_tarball_name "$version")
+    local tarball="$updater_dir/$tarball_name"
+
+    log_info "Creating signed updater artifact..."
+    rm -rf "$updater_dir"
+    mkdir -p "$updater_dir"
+    COPYFILE_DISABLE=1 tar -czf "$tarball" -C "$(dirname "$app_path")" "$(basename "$app_path")"
+
+    if ! pnpm tauri signer sign "$tarball" > /dev/null; then
+        log_error "Signing updater artifact failed (check TAURI_SIGNING_PRIVATE_KEY_PATH / _PASSWORD)"
+        log_error "Resume with: $0 $version --force-from-step 4"
+        exit 1
+    fi
+    if [ ! -s "$tarball.sig" ]; then
+        log_error "Signer did not produce $tarball.sig"
+        exit 1
+    fi
+
+    local url="https://github.com/$REPO/releases/download/v$version/$tarball_name"
+    VERSION="$version" NOTES="$notes" URL="$url" SIG_FILE="$tarball.sig" OUT="$updater_dir/latest.json" \
+        python3 - <<'PY'
+import json, os
+from datetime import datetime, timezone
+sig = open(os.environ["SIG_FILE"]).read().strip()
+platform = {"signature": sig, "url": os.environ["URL"]}
+manifest = {
+    "version": os.environ["VERSION"],
+    "notes": os.environ["NOTES"],
+    "pub_date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "platforms": {"darwin-aarch64": platform, "darwin-x86_64": platform},
+}
+with open(os.environ["OUT"], "w") as f:
+    json.dump(manifest, f, indent=2)
+PY
+    log_success "Updater artifact signed + latest.json written"
 }
 
 # Update Homebrew tap
@@ -513,10 +616,12 @@ cask "${CASK_NAME}" do
 
   url "${url}"
   name "Pronto"
-  desc "Native macOS menu bar app for monitoring GitHub Pull Requests"
-  homepage "https://github.com/sandroguerreiro/pronto"
+  desc "Menu bar app for monitoring GitHub pull requests"
+  homepage "https://prontonotify.com/native"
 
-  depends_on macos: ">= :catalina"
+  # Pronto updates itself (tauri updater); keeps `brew upgrade` from fighting it
+  auto_updates true
+  depends_on :macos
 
   app "Pronto.app"
 
@@ -537,7 +642,7 @@ EOF
     # Commit and push
     git -C "$HOMEBREW_TAP_DIR" add "Casks/${CASK_NAME}.rb"
     git -C "$HOMEBREW_TAP_DIR" commit -m "Update Pronto cask to version $version"
-    git -C "$HOMEBREW_TAP_DIR" push origin master
+    git -C "$HOMEBREW_TAP_DIR" push origin HEAD
 
     log_success "Homebrew tap updated"
 }

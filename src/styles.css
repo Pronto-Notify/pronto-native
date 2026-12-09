@@ -2052,7 +2052,7 @@ details[open] > .section-header .accordion-chevron::before {
   margin-left: auto;
 }
 
-.brew-indicator {
+.update-indicator {
   font-size: var(--text-sm);
   color: var(--color-attention-text);
   cursor: pointer;
@@ -2063,11 +2063,11 @@ details[open] > .section-header .accordion-chevron::before {
   margin-right: var(--space-2);
 }
 
-.brew-indicator:hover {
+.update-indicator:hover {
   background: var(--color-attention-bg);
 }
 
-.brew-indicator.updating {
+.update-indicator.updating {
   opacity: 0.8;
 }
 
