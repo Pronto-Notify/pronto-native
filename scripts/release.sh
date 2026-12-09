@@ -451,9 +451,11 @@ Only make changes that are necessary. Keep the existing structure and style of e
             if ! create-dmg \
                 --volname "Pronto" \
                 --no-internet-enable \
-                --sandbox-safe \
+                --window-pos 200 120 \
+                --window-size 500 320 \
                 --icon-size 128 \
                 --icon "Pronto.app" 130 150 \
+                --hide-extension "Pronto.app" \
                 --app-drop-link 370 150 \
                 "$dmg_path" \
                 "$app_dir"; then
