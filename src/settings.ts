@@ -158,8 +158,10 @@ export async function autoSaveSettings() {
 
 // ── Key capture helper ────────────────────────────────────────────────────
 
-function formatKeybinding(key: string): string {
-  // Convert special keys to display format
+function formatKeybinding(key: string | undefined): string {
+  // Convert special keys to display format. An unknown action must not throw:
+  // a throw here aborts the tab render and leaves the previous tab on screen.
+  if (!key) return "—";
   if (key === "Enter") return "⏎";
   if (key === " ") return "Space";
   return key.toUpperCase();
@@ -728,22 +730,6 @@ export async function showSettings(initialTab?: string, focusId?: string) {
                 <span class="kb-label">Copy URL</span>
                 <button class="kb-key" data-action="copy_url">${formatKeybinding(keybindings.copy_url)}</button>
               </div>
-              <div class="kb-row">
-                <span class="kb-label">Tab: Owned</span>
-                <button class="kb-key" data-action="tab_owned">${formatKeybinding(keybindings.tab_owned)}</button>
-              </div>
-              <div class="kb-row">
-                <span class="kb-label">Tab: Watched</span>
-                <button class="kb-key" data-action="tab_watched">${formatKeybinding(keybindings.tab_watched)}</button>
-              </div>
-              <div class="kb-row">
-                <span class="kb-label">Tab: Merged</span>
-                <button class="kb-key" data-action="tab_merged">${formatKeybinding(keybindings.tab_merged)}</button>
-              </div>
-              <div class="kb-row">
-                <span class="kb-label">Tab: Closed</span>
-                <button class="kb-key" data-action="tab_closed">${formatKeybinding(keybindings.tab_closed)}</button>
-              </div>
             </div>
           </div>
         `;
@@ -777,7 +763,7 @@ export async function showSettings(initialTab?: string, focusId?: string) {
       btn.addEventListener("click", () => {
         const action = btn.getAttribute("data-action")!;
         startKeyCapture(btn as HTMLElement, (key: string) => {
-          setKeybindings({ [action]: key });
+          setKeybindings({ ...keybindings, [action]: key });
           (btn as HTMLElement).textContent = formatKeybinding(key);
           autoSaveSettings();
         });

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Settings, NotificationPreferences } from "../types";
+import { DEFAULT_KEYBINDINGS } from "../types";
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -26,10 +27,6 @@ const { mockState } = vi.hoisted(() => {
       open_pr: "Enter",
       hide_pr: "i",
       copy_url: "c",
-      tab_owned: "1",
-      tab_watched: "2",
-      tab_merged: "3",
-      tab_closed: "4",
       global_toggle: "Super+Ctrl+P",
       global_reload: "Super+Ctrl+R",
     } as Record<string, string>,
@@ -170,21 +167,7 @@ function resetMockState(): void {
   mockState.watchedUsers = [];
   mockState.watchedPrs = new Set<string>();
   mockState.activeWatchFilter = "all";
-  mockState.keybindings = {
-    navigate_down: "j",
-    navigate_up: "k",
-    expand: "l",
-    collapse: "h",
-    open_pr: "Enter",
-    hide_pr: "i",
-    copy_url: "c",
-    tab_owned: "1",
-    tab_watched: "2",
-    tab_merged: "3",
-    tab_closed: "4",
-    global_toggle: "Super+Ctrl+P",
-    global_reload: "Super+Ctrl+R",
-  };
+  mockState.keybindings = { ...DEFAULT_KEYBINDINGS };
 }
 
 // ---------------------------------------------------------------------------
@@ -715,6 +698,42 @@ describe("showSettings", () => {
 
     const globalToggleBtn = document.querySelector('[data-action="global_toggle"]') as HTMLElement;
     expect(globalToggleBtn.textContent).toBe("Super+Ctrl+P"); // global shortcut, raw value
+  });
+
+  it("shortcuts tab: replaces the previous tab's content (no stale panel)", async () => {
+    await showSettings();
+    expect(document.getElementById("setting-poll")).toBeTruthy(); // General is shown
+
+    (document.querySelector('[data-tab="shortcuts"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="navigate_down"]')).toBeTruthy();
+    });
+    expect(document.getElementById("setting-poll")).toBeNull();
+  });
+
+  it("shortcuts tab: has no per-tab rows (tabs use positional digit keys)", async () => {
+    await showSettings();
+    (document.querySelector('[data-tab="shortcuts"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="navigate_down"]')).toBeTruthy();
+    });
+    expect(document.querySelector('[data-action^="tab_"]')).toBeNull();
+  });
+
+  it("shortcuts tab: rebinding one key keeps the other custom bindings", async () => {
+    mockState.keybindings = { ...mockState.keybindings, expand: "x" };
+    await showSettings();
+    (document.querySelector('[data-tab="shortcuts"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="navigate_down"]')).toBeTruthy();
+    });
+
+    (document.querySelector('[data-action="navigate_down"]') as HTMLElement).click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "n" }));
+
+    expect(mockState.setKeybindings).toHaveBeenCalledWith(
+      expect.objectContaining({ navigate_down: "n", expand: "x" })
+    );
   });
 
   // ── Updates tab ─────────────────────────────────────────────────────────
@@ -1274,7 +1293,7 @@ describe("showSettings", () => {
 
     expect(btn.classList.contains("capturing")).toBe(false);
     expect(btn.textContent).toBe("X"); // formatKeybinding("x") -> "X"
-    expect(mockState.setKeybindings).toHaveBeenCalledWith({ navigate_down: "x" });
+    expect(mockState.setKeybindings).toHaveBeenCalledWith(expect.objectContaining({ navigate_down: "x" }));
 
     await vi.waitFor(() => {
       expect(mockInvoke).toHaveBeenCalledWith("update_settings", expect.anything());
@@ -1296,7 +1315,7 @@ describe("showSettings", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: " " }));
 
     expect(btn.textContent).toBe("SPACE"); // formatKeybinding("Space") -> "SPACE"
-    expect(mockState.setKeybindings).toHaveBeenCalledWith({ navigate_up: "Space" });
+    expect(mockState.setKeybindings).toHaveBeenCalledWith(expect.objectContaining({ navigate_up: "Space" }));
   });
 
   it("shortcuts tab: Enter key is captured as 'Enter'", async () => {
@@ -1314,7 +1333,7 @@ describe("showSettings", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
 
     expect(btn.textContent).toBe("\u23CE"); // formatKeybinding("Enter") -> "⏎"
-    expect(mockState.setKeybindings).toHaveBeenCalledWith({ expand: "Enter" });
+    expect(mockState.setKeybindings).toHaveBeenCalledWith(expect.objectContaining({ expand: "Enter" }));
   });
 
   // ── Shortcuts tab - global shortcut capture ──────────────────────────────

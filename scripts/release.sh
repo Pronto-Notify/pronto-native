@@ -627,10 +627,13 @@ cask "${CASK_NAME}" do
 
   app "Pronto.app"
 
-  postflight do
-    system_command "/bin/sh",
-                   args: ["-c", "/usr/bin/xattr -d com.apple.quarantine '#{appdir}/Pronto.app' 2>/dev/null || true"],
-                   sudo: false
+  # Strip quarantine so Gatekeeper doesn't block the (notarized) app after brew extracts it
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args:          ["-d", "com.apple.quarantine", "Pronto.app"],
+        chdir:         :appdir,
+        must_succeed:  false,
+        print_stderr:  false
   end
 
   zap trash: [
