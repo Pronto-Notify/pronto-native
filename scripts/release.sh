@@ -452,11 +452,11 @@ Only make changes that are necessary. Keep the existing structure and style of e
                 --volname "Pronto" \
                 --no-internet-enable \
                 --window-pos 200 120 \
-                --window-size 500 320 \
+                --window-size 500 300 \
                 --icon-size 128 \
-                --icon "Pronto.app" 130 150 \
+                --icon "Pronto.app" 130 120 \
                 --hide-extension "Pronto.app" \
-                --app-drop-link 370 150 \
+                --app-drop-link 370 120 \
                 "$dmg_path" \
                 "$app_dir"; then
                 log_error "Failed to create DMG"
