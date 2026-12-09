@@ -619,7 +619,7 @@ cask "${CASK_NAME}" do
   desc "Menu bar app for monitoring GitHub pull requests"
   homepage "https://prontonotify.com/native"
 
-  # Pronto updates itself (tauri updater); keeps `brew upgrade` from fighting it
+  # Pronto updates itself (tauri updater), so brew upgrade leaves it alone
   auto_updates true
   depends_on :macos
 
@@ -638,6 +638,14 @@ cask "${CASK_NAME}" do
   ]
 end
 EOF
+
+    # The template is an unquoted heredoc (it interpolates version/url/sha), so
+    # a stray backtick or $( ) in it would execute. Refuse to publish a cask
+    # that isn't valid Ruby.
+    if ! ruby -c "$cask_file" > /dev/null; then
+        log_error "Generated cask is not valid Ruby: $cask_file (not pushed)"
+        exit 1
+    fi
 
     # Commit and push
     git -C "$HOMEBREW_TAP_DIR" add "Casks/${CASK_NAME}.rb"
