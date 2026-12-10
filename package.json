@@ -17,14 +17,14 @@
     "prepare": "git config core.hooksPath .githooks"
   },
   "dependencies": {
-    "@tauri-apps/api": "2.11.0",
-    "@tauri-apps/plugin-opener": "2.5.4",
-    "@tauri-apps/plugin-process": "2.3.1",
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-opener": "2.7.3",
+    "@tauri-apps/plugin-process": "2.4.0",
     "dompurify": "3.4.2",
     "marked": "18.0.3"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.11.0",
+    "@tauri-apps/cli": "2.13.0",
     "@vitest/coverage-v8": "2.1.9",
     "jsdom": "29.1.1",
     "tsx": "4.21.0",

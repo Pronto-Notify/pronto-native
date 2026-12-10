@@ -444,8 +444,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let menu = build_tray_menu(app.handle(), is_logged_in, &viewer_login)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(load_tray_icon())
-        .icon_as_template(true)
+        .icon_templated(load_tray_icon())
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -1049,11 +1048,10 @@ pub fn update_tray_icon(app: &AppHandle, attention: bool) {
                 load_tray_icon()
             };
             let badged = generate_badge_icon(&base);
-            let _ = tray.set_icon_as_template(false);
+            // Not a template: macOS would recolor the red badge.
             let _ = tray.set_icon(Some(badged));
         } else {
-            let _ = tray.set_icon(Some(load_tray_icon()));
-            let _ = tray.set_icon_as_template(true);
+            let _ = tray.set_icon_templated(Some(load_tray_icon()));
         }
     }
 }
