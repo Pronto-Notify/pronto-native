@@ -90,9 +90,9 @@ This uses the OAuth Device Flow with the `repo` scope.
 
 | Shortcut | Action |
 | --- | --- |
-| `Cmd+Ctrl+P` | Toggle the popup open / closed |
-| `Cmd+Ctrl+R` | Manually reload PR data |
-| `Super+Ctrl+L` | Follow/unfollow PR from clipboard URL |
+| `⌃⌘P` | Toggle the popup open / closed |
+| `⌃⌘R` | Manually reload PR data |
+| `⌃⌘L` | Follow/unfollow PR from clipboard URL |
 
 ### Inside the popup
 
