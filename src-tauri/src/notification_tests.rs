@@ -166,3 +166,71 @@ fn workflow_notification_with_url() {
     );
     assert_eq!(info.url, Some("https://example.com/run/1".to_string()));
 }
+
+// ── NotifyClick (custom banner click) ────────────────────────────────────────
+
+fn info(url: Option<&str>, attention: &[&str]) -> NotificationInfo {
+    NotificationInfo {
+        title: "t".into(),
+        body: "b".into(),
+        url: url.map(String::from),
+        attention_urls: attention.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+#[test]
+fn click_on_single_pr_notification_opens_its_url_and_clears_attention() {
+    let click = NotifyClick::from_info(&info(
+        Some("https://github.com/o/r/pull/1"),
+        &["https://github.com/o/r/pull/1"],
+    ));
+    assert_eq!(
+        click,
+        NotifyClick {
+            target: ClickTarget::OpenUrl("https://github.com/o/r/pull/1".into()),
+            dismiss_urls: vec!["https://github.com/o/r/pull/1".into()],
+        }
+    );
+}
+
+#[test]
+fn click_on_grouped_notification_opens_the_popup() {
+    let click = NotifyClick::from_info(&info(None, &["a", "b"]));
+    assert_eq!(click.target, ClickTarget::OpenPopup);
+    assert_eq!(click.dismiss_urls, vec!["a".to_string(), "b".to_string()]);
+}
+
+#[test]
+fn close_only_click_does_nothing_else() {
+    assert_eq!(
+        NotifyClick::close(),
+        NotifyClick { target: ClickTarget::Close, dismiss_urls: vec![] }
+    );
+}
+
+#[test]
+fn click_never_opens_a_non_github_url() {
+    let click = NotifyClick::open_url("javascript:alert(1)");
+    assert_eq!(click.target, ClickTarget::OpenPopup);
+    let click = NotifyClick::open_url("https://evil.example/github.com/o/r/pull/1");
+    assert_eq!(click.target, ClickTarget::OpenPopup);
+}
+
+// ── render_notify_js (in-place banner update) ────────────────────────────────
+
+#[test]
+fn render_notify_js_passes_data_as_json_not_html() {
+    let data = crate::types::NotifyData {
+        kind: "attention".into(),
+        title: "it's <img src=x onerror=alert(1)>".into(),
+        message: "back\\slash \"quote\"\nnew line </script>".into(),
+    };
+    let js = render_notify_js(&data);
+    let prefix = "window.__prontoRenderNotify?.(";
+    assert!(js.starts_with(prefix) && js.ends_with(");"), "{js}");
+    let json = &js[prefix.len()..js.len() - 2];
+    let parsed: crate::types::NotifyData = serde_json::from_str(json).unwrap();
+    assert_eq!(parsed.title, data.title);
+    assert_eq!(parsed.message, data.message);
+    assert!(!js.contains("innerHTML"));
+}

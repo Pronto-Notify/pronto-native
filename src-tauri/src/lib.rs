@@ -63,6 +63,8 @@ pub struct AppState {
     pub viewer_avatar_url: Mutex<String>,
     pub pending_notifications: Mutex<Vec<NotifyData>>,
     pub notify_close_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// What a click on the open custom banner does (see `notification_clicked`).
+    pub notify_click: Mutex<Option<notification::NotifyClick>>,
     pub cached_releases: Mutex<Option<Vec<github::Release>>>,
     /// Last-known tray icon frame per screen index, in AppKit logical points
     /// (bottom-left origin). Populated whenever a positioning lookup succeeds;
@@ -131,7 +133,14 @@ fn send_attention_notification(
     if send_native {
         macos_notify::send(&info);
     } else {
-        show_tray_notification(app, "attention", sound_kind, &info.title, &info.body);
+        show_tray_notification(
+            app,
+            "attention",
+            sound_kind,
+            &info.title,
+            &info.body,
+            notification::NotifyClick::from_info(&info),
+        );
     }
 }
 
@@ -168,7 +177,14 @@ fn send_review_request_notification(
     if send_native {
         macos_notify::send(&info);
     } else {
-        show_tray_notification(app, "attention", "attention", &info.title, &info.body);
+        show_tray_notification(
+            app,
+            "attention",
+            "attention",
+            &info.title,
+            &info.body,
+            notification::NotifyClick::from_info(&info),
+        );
     }
 }
 
@@ -738,7 +754,14 @@ fn check_workflow_attention(
         if notify {
             macos_notify::send(&info);
         } else {
-            show_tray_notification(app, "workflow", sound_kind, &info.title, &info.body);
+            show_tray_notification(
+                app,
+                "workflow",
+                sound_kind,
+                &info.title,
+                &info.body,
+                notification::NotifyClick::from_info(&info),
+            );
         }
     }
 
@@ -890,6 +913,9 @@ fn create_notify_window(app: &tauri::AppHandle) {
         .resizable(false)
         .shadow(false)
         .focused(false)
+        // The banner never takes focus, so without this macOS spends the first
+        // click on activating the window and the click/drag never reaches it.
+        .accept_first_mouse(true)
         .build();
 
     if let Ok(win) = win {
@@ -951,15 +977,6 @@ fn schedule_notify_close(app: &tauri::AppHandle, timeout_ms: u64) {
     });
 }
 
-fn render_notify_js(data: &NotifyData) -> String {
-    let kind = data.kind.replace('\'', "\\'");
-    let title = data.title.replace('\'', "\\'");
-    let message = data.message.replace('\'', "\\'");
-    format!(
-        "document.body.innerHTML = '<div class=\"notify-popup notify-{kind}\"><div class=\"notify-content\"><div class=\"notify-title\">{title}</div><div class=\"notify-message\">{message}</div></div><button class=\"notify-dismiss\" onclick=\"window.__TAURI__.core.invoke(\\x27dismiss_notification\\x27)\">✕</button></div>';"
-    )
-}
-
 /// Pick the macOS system sound name for a notification kind.
 fn sound_for_kind(kind: &str) -> &'static str {
     match kind {
@@ -991,6 +1008,7 @@ fn show_tray_notification(
     sound_kind: &str,
     title: &str,
     message: &str,
+    on_click: notification::NotifyClick,
 ) {
     let (play_sound, sound_volume, user_duration_ms) = app
         .try_state::<AppState>()
@@ -1024,10 +1042,13 @@ fn show_tray_notification(
     // this hop the banner ends up at Tauri's default location (centered).
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        if let Some(state) = app_handle.try_state::<AppState>() {
+            *state.notify_click.lock().unwrap() = Some(on_click);
+        }
         if let Some(win) = app_handle.get_webview_window("notify") {
             #[cfg(target_os = "macos")]
             crate::tray::position_notify_window(&app_handle, &win);
-            let _ = win.eval(&render_notify_js(&data));
+            let _ = win.eval(notification::render_notify_js(&data));
             schedule_notify_close(&app_handle, timeout_ms);
             return;
         }
@@ -1063,7 +1084,12 @@ fn dev_trigger_notification(app: tauri::AppHandle, kind: Option<String>) {
         "watch" => ("Now watching", "octocat/hello-world#1"),
         _ => ("PR needs attention", "octocat/hello-world#42 — 2 review comments"),
     };
-    show_tray_notification(&app, &kind, "attention", title, message);
+    let on_click = match kind.as_str() {
+        "error" => notification::NotifyClick::close(),
+        "update" => notification::NotifyClick::open_popup(),
+        _ => notification::NotifyClick::open_url("https://github.com/octocat/Hello-World/pull/1"),
+    };
+    show_tray_notification(&app, &kind, "attention", title, message, on_click);
 }
 
 #[tauri::command]
@@ -1078,13 +1104,47 @@ fn play_sound(app: tauri::AppHandle, kind: Option<String>) {
 
 #[tauri::command]
 fn dismiss_notification(app: tauri::AppHandle) {
-    if let Some(state) = app.try_state::<AppState>() {
+    close_notify_window(&app);
+}
+
+/// Cancel the auto-close timer, forget the click action and destroy the
+/// banner. Returns the click action the banner had.
+fn close_notify_window(app: &tauri::AppHandle) -> Option<notification::NotifyClick> {
+    let on_click = app.try_state::<AppState>().and_then(|state| {
         if let Some(tx) = state.notify_close_tx.lock().unwrap().take() {
             let _ = tx.send(());
         }
-    }
+        state.notify_click.lock().unwrap().take()
+    });
     if let Some(win) = app.get_webview_window("notify") {
         let _ = win.destroy();
+    }
+    on_click
+}
+
+/// A click on the custom banner: same behaviour as clicking a native
+/// notification (open the PR, or the popup for grouped ones; clear those PRs'
+/// attention). The banner only says "clicked": the action lives here.
+#[tauri::command]
+fn notification_clicked(app: tauri::AppHandle) {
+    let Some(on_click) = close_notify_window(&app) else {
+        return;
+    };
+    match &on_click.target {
+        notification::ClickTarget::OpenUrl(url) => notification::open_notification_url(url),
+        notification::ClickTarget::OpenPopup => {
+            let visible = app
+                .get_webview_window("main")
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(false);
+            if !visible {
+                tray::toggle_window(&app, tray::ToggleSource::TrayClick);
+            }
+        }
+        notification::ClickTarget::Close => {}
+    }
+    for url in on_click.dismiss_urls {
+        dismiss_pr(app.clone(), url);
     }
 }
 
@@ -1127,7 +1187,14 @@ fn toggle_watched_pr(app: &tauri::AppHandle, pr_url: String) {
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
     if !main_visible {
-        show_tray_notification(app, kind, "attention", title, &short);
+        show_tray_notification(
+            app,
+            kind,
+            "attention",
+            title,
+            &short,
+            notification::NotifyClick::open_url(&pr_url),
+        );
     }
 }
 
@@ -1263,6 +1330,7 @@ fn update_global_shortcuts(
                                 "attention",
                                 "Not a PR URL",
                                 "Copy a GitHub PR URL and try again",
+                                notification::NotifyClick::close(),
                             ),
                         }
                     }
@@ -1272,6 +1340,7 @@ fn update_global_shortcuts(
                         "attention",
                         "No URL Found",
                         "Copy a GitHub PR URL first",
+                        notification::NotifyClick::close(),
                     ),
                 });
             });
@@ -1470,6 +1539,7 @@ pub fn run() {
             update_global_shortcuts,
             get_notification_data,
             dismiss_notification,
+            notification_clicked,
             updater::get_update_status,
             updater::check_update_now,
             updater::install_update,
@@ -1493,6 +1563,7 @@ pub fn run() {
                 viewer_avatar_url: Mutex::new(String::new()),
                 pending_notifications: Mutex::new(Vec::new()),
                 notify_close_tx: Mutex::new(None),
+                notify_click: Mutex::new(None),
                 cached_releases: Mutex::new(None),
                 tray_frame_cache: Mutex::new(HashMap::new()),
                 last_request_prs: Mutex::new(HashMap::new()),

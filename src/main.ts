@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { FetchResult, WorkflowStatus, TabName, Settings, NotifyData } from "./types";
+import { renderNotify, type NotifyActions } from "./notify-view";
 import { initUpdateIndicator } from "./updates";
 import {
   currentAttentionUrls,
@@ -349,24 +350,24 @@ function addConfirmedClickHandler(btn: HTMLElement, action: () => Promise<void>)
 
 // ── Notification window ───────────────────────────────────────────────────────
 
+/** Called by Rust (`render_notify_js`) to replace the banner in an open notify window. */
+declare global {
+  interface Window {
+    __prontoRenderNotify?: (data: NotifyData) => void;
+  }
+}
+
+const notifyActions: NotifyActions = {
+  click: () => void invoke("notification_clicked"),
+  dismiss: () => void invoke("dismiss_notification"),
+};
+
 async function initNotificationView() {
+  window.__prontoRenderNotify = (data) => renderNotify(document.body, data, notifyActions);
+
   const items = await invoke<NotifyData[]>("get_notification_data");
   if (!items || items.length === 0) return;
-
-  const data = items[items.length - 1];
-
-  document.body.innerHTML = `
-    <div class="notify-popup notify-${data.kind}">
-      <div class="notify-content">
-        <div class="notify-title">${data.title}</div>
-        <div class="notify-message">${data.message}</div>
-      </div>
-      <button class="notify-dismiss" id="notify-dismiss-btn">✕</button>
-    </div>
-  `;
-  document.getElementById("notify-dismiss-btn")!.addEventListener("click", () => {
-    invoke("dismiss_notification");
-  });
+  renderNotify(document.body, items[items.length - 1], notifyActions);
 }
 
 // ── Watch toast ──────────────────────────────────────────────────────────────
