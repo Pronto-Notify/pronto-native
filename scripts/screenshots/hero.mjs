@@ -39,10 +39,10 @@ function heroHtml(popupPng, trayPng) {
 /**
  * Renders the menu-bar hero next to the popup screenshot.
  * @param {import("playwright").Browser} browser
- * @param {{ popupPng: string, trayPng: string, outFile: string }} opts
+ * @param {{ popupPng: string, trayPng: string, outFile: string, scale: number }} opts
  */
-export async function renderHero(browser, { popupPng, trayPng, outFile }) {
-  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 2 });
+export async function renderHero(browser, { popupPng, trayPng, outFile, scale }) {
+  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: scale });
   try {
     await page.setContent(heroHtml(popupPng, trayPng), { waitUntil: "load" });
     await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
