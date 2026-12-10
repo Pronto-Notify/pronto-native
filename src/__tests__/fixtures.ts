@@ -28,7 +28,7 @@ export function makeRelease(overrides: Partial<Release> = {}): Release {
     name: "Pronto v0.7.0",
     body: "Bug fixes and improvements",
     published_at: "2026-03-11T14:27:26Z",
-    html_url: "https://github.com/SandroGuerreiro/pronto/releases/tag/v0.7.0",
+    html_url: "https://github.com/pronto-notify/pronto-native/releases/tag/v0.7.0",
     ...overrides,
   };
 }

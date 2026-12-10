@@ -104,7 +104,7 @@ function bindReleaseNotesEvents(content: HTMLElement) {
   const githubLink = content.querySelector(".release-notes-github-link");
   githubLink?.addEventListener("click", (e) => {
     e.preventDefault();
-    openUrl("https://github.com/SandroGuerreiro/pronto/releases");
+    openUrl("https://github.com/pronto-notify/pronto-native/releases");
   });
 }
 

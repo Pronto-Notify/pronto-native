@@ -42,6 +42,16 @@ describe("showReleaseNotes", () => {
     expect(cards.length).toBe(3);
   });
 
+  it("links 'view on GitHub' to the pronto-native releases page", async () => {
+    vi.mocked(invoke).mockResolvedValue([makeRelease()]);
+    const { showReleaseNotes } = await import("../release-notes");
+    await showReleaseNotes();
+    const link = document.querySelector<HTMLElement>(".release-notes-github-link");
+    expect(link).not.toBeNull();
+    link!.click();
+    expect(openUrl).toHaveBeenCalledWith("https://github.com/pronto-notify/pronto-native/releases");
+  });
+
   it("marks the first release as latest", async () => {
     vi.mocked(invoke).mockResolvedValue([makeRelease()]);
     const { showReleaseNotes } = await import("../release-notes");
@@ -189,11 +199,11 @@ describe("openFocusedRelease", () => {
 
   it("opens the focused release URL in the browser", async () => {
     vi.mocked(invoke).mockResolvedValue([
-      makeRelease({ html_url: "https://github.com/SandroGuerreiro/pronto/releases/tag/v0.7.0" }),
+      makeRelease({ html_url: "https://github.com/pronto-notify/pronto-native/releases/tag/v0.7.0" }),
     ]);
     const { showReleaseNotes, openFocusedRelease } = await import("../release-notes");
     await showReleaseNotes();
     openFocusedRelease();
-    expect(openUrl).toHaveBeenCalledWith("https://github.com/SandroGuerreiro/pronto/releases/tag/v0.7.0");
+    expect(openUrl).toHaveBeenCalledWith("https://github.com/pronto-notify/pronto-native/releases/tag/v0.7.0");
   });
 });
