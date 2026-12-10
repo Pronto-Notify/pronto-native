@@ -1177,7 +1177,7 @@ pub async fn fetch_releases_from_github(
     client: &reqwest::Client,
 ) -> Result<Vec<Release>, Box<dyn std::error::Error + Send + Sync>> {
     let response = client
-        .get("https://api.github.com/repos/SandroGuerreiro/pronto/releases?per_page=5")
+        .get("https://api.github.com/repos/pronto-notify/pronto-native/releases?per_page=5")
         .header(USER_AGENT, "pronto")
         .send()
         .await?;

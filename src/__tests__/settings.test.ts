@@ -645,6 +645,19 @@ describe("showSettings", () => {
 
   // ── Workflow tab ────────────────────────────────────────────────────────
 
+  it("keys tab: the watch shortcut says it reads the clipboard", async () => {
+    await showSettings();
+
+    (document.querySelector('[data-tab="shortcuts"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="global_watch"]')).toBeTruthy();
+    });
+
+    const labels = Array.from(document.querySelectorAll(".kb-label")).map((l) => l.textContent);
+    expect(labels).toContain("Watch PR from clipboard");
+    expect(labels).not.toContain("Watch selected PR");
+  });
+
   it("workflow tab: renders workflow config with toggle", async () => {
     await showSettings();
 

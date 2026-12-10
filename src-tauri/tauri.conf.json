@@ -44,7 +44,8 @@
     ],
     "macOS": {
       "signingIdentity": "Developer ID Application: Sandro Guerreiro (KYY397V42A)",
-      "entitlements": null
+      "entitlements": null,
+      "minimumSystemVersion": "10.15"
     }
   },
   "plugins": {

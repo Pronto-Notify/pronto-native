@@ -693,7 +693,7 @@ export async function showSettings(initialTab?: string, focusId?: string) {
                 <button class="kb-key global-kb-key" data-action="global_reload">${freshSettings.global_reload_shortcut || "Super+Ctrl+R"}</button>
               </div>
               <div class="kb-row">
-                <span class="kb-label">Watch selected PR</span>
+                <span class="kb-label">Watch PR from clipboard</span>
                 <button class="kb-key global-kb-key" data-action="global_watch">${freshSettings.global_watch_shortcut || "Super+Ctrl+L"}</button>
               </div>
             </div>
