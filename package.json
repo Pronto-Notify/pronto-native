@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "a11y": "tsx scripts/a11y-check.ts",
+    "screenshots": "node scripts/screenshots/capture.mjs",
     "prepare": "git config core.hooksPath .githooks"
   },
   "dependencies": {
