@@ -274,6 +274,7 @@ fn announce_once(app: &AppHandle, version: &str) {
             "attention",
             "Update available",
             &format!("Pronto {version} is ready to install"),
+            crate::notification::NotifyClick::open_popup(),
         );
         *announced = Some(version.to_string());
     }
