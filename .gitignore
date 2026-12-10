@@ -40,3 +40,6 @@ CLAUDE.md
 .superpowers/
 docs/superpowers/
 .worktrees/
+
+# Marketing screenshot output (scripts/screenshots/capture.mjs)
+scripts/screenshots/out/
