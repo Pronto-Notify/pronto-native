@@ -22,6 +22,8 @@ const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE ?? resolve(REPO, "../pronto-web
 const TRAY_ICON = join(REPO, "src-tauri/icons/tray.png");
 const WINDOW = { width: 480, height: 520 }; // matches tauri.conf.json popup
 const SETTLE_MS = 800; // entry animations
+// 3x so the site stays sharp on Retina even when the browser scales the image (2x left text soft).
+const SCALE = 3;
 
 const TABS = ["owned:mine", "requests", "watched", "merged"];
 const SETTINGS = ["general", "notifications", "workflow", "shortcuts", "updates", "subscriptions"];
@@ -34,7 +36,7 @@ function loadPlaywright() {
 }
 
 async function openApp(browser, url, { signedOut = false } = {}) {
-  const page = await browser.newPage({ viewport: WINDOW, deviceScaleFactor: 2, colorScheme: "dark" });
+  const page = await browser.newPage({ viewport: WINDOW, deviceScaleFactor: SCALE, colorScheme: "dark" });
   page.on("pageerror", (e) => console.error("[page error]", e.message));
   page.on("console", (m) => { if (m.type() === "warning" || m.type() === "error") console.error(`[page ${m.type()}]`, m.text()); });
   await page.route("**/__demo/avatar.svg*", (r) => r.fulfill({ contentType: "image/svg+xml", body: AVATAR_SVG }));
@@ -83,7 +85,7 @@ async function captureAll(browser, url) {
   await snap(login, "login");
   await login.close();
 
-  await renderHero(browser, { popupPng: join(OUT, "owned.png"), trayPng: TRAY_ICON, outFile: join(OUT, "hero-menubar.png") });
+  await renderHero(browser, { popupPng: join(OUT, "owned.png"), trayPng: TRAY_ICON, outFile: join(OUT, "hero-menubar.png"), scale: SCALE });
   console.log("wrote", join(OUT, "hero-menubar.png"));
 }
 
@@ -91,11 +93,16 @@ async function captureAll(browser, url) {
 const PUBLISHED = ["hero-menubar", "requests", "watched", "login", "settings-general",
   "settings-notification-rules", "settings-subscriptions"];
 
+// Flat UI compresses smaller lossless than lossy (and keeps text crisp). The hero's
+// gradient backdrop is ~2.5x larger lossless, so it gets high-quality lossy instead.
+const LOSSY = new Set(["hero-menubar"]);
+const webpArgs = (name) => (LOSSY.has(name) ? ["-q", "95", "-sharp_yuv", "-alpha_q", "100"] : ["-lossless", "-z", "9"]);
+
 function publish() {
   mkdirSync(WEBSITE_DIR, { recursive: true });
   for (const name of PUBLISHED) {
     const dest = join(WEBSITE_DIR, `${name}.webp`);
-    execFileSync("cwebp", ["-quiet", "-q", "86", "-alpha_q", "100", join(OUT, `${name}.png`), "-o", dest]);
+    execFileSync("cwebp", ["-quiet", ...webpArgs(name), join(OUT, `${name}.png`), "-o", dest]);
     console.log("published", dest);
   }
 }
