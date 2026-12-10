@@ -1,5 +1,19 @@
+use crate::org_access::{self, OrgAccessIssue};
 use reqwest::header::{AUTHORIZATION, USER_AGENT};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashMap;
+
+/// GitHub returns `null` in place of search results the token can't see
+/// (for example PRs in an org that enforces SAML SSO). Drop them instead of
+/// failing the whole list.
+fn skip_null_nodes<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let nodes: Vec<Option<T>> = Vec::deserialize(deserializer)?;
+    Ok(nodes.into_iter().flatten().collect())
+}
 
 #[derive(Debug, Serialize)]
 pub struct GraphQLQuery {
@@ -9,12 +23,8 @@ pub struct GraphQLQuery {
 #[derive(Debug, Deserialize)]
 pub struct GraphQLResponse {
     pub data: Option<Data>,
-    pub errors: Option<Vec<GraphQLError>>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct GraphQLError {
-    pub message: String,
+    #[serde(default)]
+    pub errors: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,11 +48,13 @@ pub struct Data {
 
 #[derive(Debug, Deserialize)]
 pub struct SearchResult {
+    #[serde(deserialize_with = "skip_null_nodes")]
     pub nodes: Vec<PullRequest>,
 }
 
 #[derive(Debug, Deserialize, Default)]
 pub struct UrlSearchResult {
+    #[serde(deserialize_with = "skip_null_nodes")]
     pub nodes: Vec<UrlNode>,
 }
 
@@ -326,6 +338,51 @@ pub struct FetchResult {
     pub review_requests: Vec<PullRequest>,
     #[serde(skip)]
     pub review_requests_raw: Vec<ReviewRequestPr>,
+    /// Orgs that hid PRs from this fetch (OAuth App restrictions or SAML SSO).
+    pub org_access_issues: Vec<OrgAccessIssue>,
+}
+
+/// Open / merged / closed PRs from one query, plus any orgs that blocked it.
+#[derive(Debug, Default)]
+pub struct PrBuckets {
+    pub open: Vec<PullRequest>,
+    pub merged: Vec<PullRequest>,
+    pub closed: Vec<PullRequest>,
+    pub access_issues: Vec<OrgAccessIssue>,
+}
+
+/// The viewer's own PRs (author:@me) and the PRs they commented on.
+struct AuthorPrs {
+    open: Vec<PullRequest>,
+    merged: Vec<PullRequest>,
+    closed: Vec<PullRequest>,
+    commented_urls: Vec<String>,
+    viewer_login: String,
+    viewer_avatar_url: String,
+    access_issues: Vec<OrgAccessIssue>,
+}
+
+fn log_graphql_errors(context: &str, errors: Option<&serde_json::Value>) {
+    let Some(errors) = errors.and_then(|e| e.as_array()) else {
+        return;
+    };
+    let msgs: Vec<&str> = errors
+        .iter()
+        .filter_map(|e| e.get("message").and_then(|m| m.as_str()))
+        .collect();
+    if !msgs.is_empty() {
+        eprintln!("[pronto] {context} GraphQL errors: {}", msgs.join("; "));
+    }
+}
+
+fn access_issues_in(
+    response: &serde_json::Value,
+    alias_orgs: &HashMap<String, String>,
+) -> Vec<OrgAccessIssue> {
+    response
+        .get("errors")
+        .map(|errors| org_access::from_graphql_errors(errors, alias_orgs))
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -383,6 +440,7 @@ pub struct ReviewRequestPr {
 
 #[derive(Debug, Deserialize, Default)]
 struct ReviewRequestSearchResult {
+    #[serde(deserialize_with = "skip_null_nodes")]
     nodes: Vec<ReviewRequestPr>,
 }
 
@@ -401,17 +459,7 @@ async fn fetch_prs_for_author(
     closed_window_hours: u64,
     show_recently_closed: bool,
     exclusions: &str,
-) -> Result<
-    (
-        Vec<PullRequest>,
-        Vec<PullRequest>,
-        Vec<PullRequest>,
-        Vec<String>,
-        String,
-        String,
-    ),
-    Box<dyn std::error::Error + Send + Sync>,
-> {
+) -> Result<AuthorPrs, Box<dyn std::error::Error + Send + Sync>> {
     let merged_cutoff = (chrono::Utc::now() - chrono::Duration::hours(merged_window_hours as i64))
         .format("%Y-%m-%d")
         .to_string();
@@ -525,10 +573,12 @@ async fn fetch_prs_for_author(
         e
     })?;
 
-    if let Some(errors) = &response.errors {
-        let msgs: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
-        eprintln!("[pronto] GraphQL errors: {}", msgs.join("; "));
-    }
+    log_graphql_errors("Owned PRs", response.errors.as_ref());
+    let access_issues = response
+        .errors
+        .as_ref()
+        .map(|errors| org_access::from_graphql_errors(errors, &HashMap::new()))
+        .unwrap_or_default();
 
     let data = response
         .data
@@ -568,14 +618,15 @@ async fn fetch_prs_for_author(
         })
         .unwrap_or_default();
 
-    Ok((
+    Ok(AuthorPrs {
         open,
-        recently_merged,
-        recently_closed,
+        merged: recently_merged,
+        closed: recently_closed,
         commented_urls,
         viewer_login,
         viewer_avatar_url,
-    ))
+        access_issues,
+    })
 }
 
 const PR_FIELDS: &str = r#"title
@@ -606,17 +657,14 @@ async fn fetch_watched_users_prs(
     closed_window_hours: u64,
     show_recently_closed: bool,
     exclusions: &str,
-) -> Result<
-    (Vec<PullRequest>, Vec<PullRequest>, Vec<PullRequest>),
-    Box<dyn std::error::Error + Send + Sync>,
-> {
+) -> Result<PrBuckets, Box<dyn std::error::Error + Send + Sync>> {
     let users: Vec<&str> = users
         .iter()
         .map(|u| u.trim())
         .filter(|u| !u.is_empty())
         .collect();
     if users.is_empty() {
-        return Ok((vec![], vec![], vec![]));
+        return Ok(PrBuckets::default());
     }
 
     let merged_cutoff = (chrono::Utc::now() - chrono::Duration::hours(merged_window_hours as i64))
@@ -670,7 +718,7 @@ async fn fetch_watched_users_prs(
 
     if !status.is_success() {
         eprintln!("[pronto] GitHub API returned {status} for watched users: {raw}");
-        return Ok((vec![], vec![], vec![]));
+        return Ok(PrBuckets::default());
     }
 
     let parsed: serde_json::Value = serde_json::from_str(&raw).map_err(|e| {
@@ -678,42 +726,39 @@ async fn fetch_watched_users_prs(
         e
     })?;
 
-    if let Some(errors) = parsed.get("errors") {
-        eprintln!("[pronto] Watched users GraphQL errors: {errors}");
+    Ok(parse_watched_users_response(&parsed, users.len()))
+}
+
+/// Pull the `u{i}_open` / `_merged` / `_closed` aliases out of a watched-users response.
+fn parse_watched_users_response(response: &serde_json::Value, user_count: usize) -> PrBuckets {
+    log_graphql_errors("Watched users", response.get("errors"));
+    let search_nodes = |alias: String| -> Vec<PullRequest> {
+        response
+            .get("data")
+            .and_then(|d| d.get(&alias))
+            .and_then(|search| serde_json::from_value::<SearchResult>(search.clone()).ok())
+            .map(|r| r.nodes)
+            .unwrap_or_default()
+    };
+    let collect = |suffix: &str| -> Vec<PullRequest> {
+        (0..user_count)
+            .flat_map(|i| search_nodes(format!("u{i}_{suffix}")))
+            .map(prepare_pr)
+            .collect()
+    };
+    PrBuckets {
+        open: collect("open"),
+        merged: collect("merged"),
+        closed: collect("closed"),
+        access_issues: access_issues_in(response, &HashMap::new()),
     }
+}
 
-    let mut all_open = Vec::new();
-    let mut all_merged = Vec::new();
-    let mut all_closed = Vec::new();
-
-    if let Some(data) = parsed.get("data") {
-        for i in 0..users.len() {
-            for (prefix, target) in [
-                (format!("u{i}_open"), &mut all_open),
-                (format!("u{i}_merged"), &mut all_merged),
-                (format!("u{i}_closed"), &mut all_closed),
-            ] {
-                if let Some(search) = data.get(&prefix) {
-                    if let Some(nodes) = search.get("nodes") {
-                        if let Ok(prs) = serde_json::from_value::<Vec<PullRequest>>(nodes.clone()) {
-                            target.extend(prs);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    for pr in all_open
-        .iter_mut()
-        .chain(all_merged.iter_mut())
-        .chain(all_closed.iter_mut())
-    {
-        pr.comments.subtract_bots();
-        apply_merge_state(pr);
-    }
-
-    Ok((all_open, all_merged, all_closed))
+fn prepare_pr(pr: PullRequest) -> PullRequest {
+    let mut pr = pr;
+    pr.comments.subtract_bots();
+    apply_merge_state(&mut pr);
+    pr
 }
 
 /// Uses `mergeStateStatus` to correct the checks rollup state.
@@ -840,7 +885,7 @@ pub async fn fetch_review_requests(
     client: &reqwest::Client,
     token: &str,
     ignored_labels: &[String],
-) -> Result<Vec<ReviewRequestPr>, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<(Vec<ReviewRequestPr>, Vec<OrgAccessIssue>), Box<dyn std::error::Error + Send + Sync>> {
     let label_exclusions = build_label_exclusions(ignored_labels);
     let query = GraphQLQuery {
         query: format!(
@@ -880,13 +925,8 @@ pub async fn fetch_review_requests(
         e
     })?;
 
-    if let Some(errors) = resp.get("errors").and_then(|v| v.as_array()) {
-        let msgs: Vec<String> = errors
-            .iter()
-            .filter_map(|e| e.get("message").and_then(|m| m.as_str()).map(String::from))
-            .collect();
-        eprintln!("[pronto] Review requests GraphQL errors: {}", msgs.join("; "));
-    }
+    log_graphql_errors("Review requests", resp.get("errors"));
+    let access_issues = access_issues_in(&resp, &HashMap::new());
 
     let data: ReviewRequestData = serde_json::from_value(resp["data"].clone()).map_err(|e| {
         eprintln!(
@@ -895,19 +935,16 @@ pub async fn fetch_review_requests(
         );
         e
     })?;
-    Ok(data.review_requests.nodes)
+    Ok((data.review_requests.nodes, access_issues))
 }
 
 async fn fetch_prs_by_url(
     client: &reqwest::Client,
     token: &str,
     pr_urls: &[String],
-) -> Result<
-    (Vec<PullRequest>, Vec<PullRequest>, Vec<PullRequest>),
-    Box<dyn std::error::Error + Send + Sync>,
-> {
+) -> Result<PrBuckets, Box<dyn std::error::Error + Send + Sync>> {
     if pr_urls.is_empty() {
-        return Ok((vec![], vec![], vec![]));
+        return Ok(PrBuckets::default());
     }
 
     // Parse URLs and group by repo: owner/repo -> vec of (owner, repo, pr_number)
@@ -929,12 +966,13 @@ async fn fetch_prs_by_url(
     }
 
     if repos.is_empty() {
-        return Ok((vec![], vec![], vec![]));
+        return Ok(PrBuckets::default());
     }
 
     // Build a query with aliases for each PR
     let mut query_parts = String::from("{");
     let mut alias_index = 0;
+    let mut alias_owners: HashMap<String, String> = HashMap::new();
 
     for pr_specs in repos.values() {
         for (owner, repo, pr_number) in pr_specs {
@@ -962,6 +1000,7 @@ async fn fetch_prs_by_url(
     }}
   }}"#
             ));
+            alias_owners.insert(format!("pr{alias_index}"), owner.clone());
             alias_index += 1;
         }
     }
@@ -979,33 +1018,46 @@ async fn fetch_prs_by_url(
         .json::<serde_json::Value>()
         .await?;
 
-    let mut open_prs = Vec::new();
-    let mut merged_prs = Vec::new();
-    let mut closed_prs = Vec::new();
+    Ok(parse_prs_by_url_response(
+        &response,
+        &alias_owners,
+        alias_index,
+    ))
+}
 
-    if let Some(data) = response.get("data") {
-        for i in 0..alias_index {
-            if let Some(repo_data) = data.get(&format!("pr{}", i)) {
-                if let Some(pr_data) = repo_data.get("pullRequest") {
-                    if let Ok(pr) = serde_json::from_value::<PullRequest>(pr_data.clone()) {
-                        // Categorize PR
-                        let mut pr = pr;
-                        pr.comments.subtract_bots();
-                        apply_merge_state(&mut pr);
-                        match pr.status() {
-                            PrStatus::Open | PrStatus::Draft | PrStatus::InQueue => {
-                                open_prs.push(pr)
-                            }
-                            PrStatus::Merged => merged_prs.push(pr),
-                            PrStatus::Closed => closed_prs.push(pr),
-                        }
-                    }
-                }
-            }
-        }
+/// Sort the `pr{i}` aliases of a watched-PRs response into open / merged / closed.
+/// `alias_owners` maps each alias to the org it queried, so a blocked lookup names its org.
+fn parse_prs_by_url_response(
+    response: &serde_json::Value,
+    alias_owners: &HashMap<String, String>,
+    alias_count: usize,
+) -> PrBuckets {
+    log_graphql_errors("Watched PRs", response.get("errors"));
+    let prs: Vec<PullRequest> = (0..alias_count)
+        .filter_map(|i| {
+            let pr_data = response
+                .get("data")?
+                .get(format!("pr{i}"))?
+                .get("pullRequest")?;
+            serde_json::from_value::<PullRequest>(pr_data.clone()).ok()
+        })
+        .map(prepare_pr)
+        .collect();
+    let (open, rest): (Vec<_>, Vec<_>) = prs.into_iter().partition(|pr| {
+        matches!(
+            pr.status(),
+            PrStatus::Open | PrStatus::Draft | PrStatus::InQueue
+        )
+    });
+    let (merged, closed) = rest
+        .into_iter()
+        .partition(|pr| matches!(pr.status(), PrStatus::Merged));
+    PrBuckets {
+        open,
+        merged,
+        closed,
+        access_issues: access_issues_in(response, alias_owners),
     }
-
-    Ok((open_prs, merged_prs, closed_prs))
 }
 
 pub async fn fetch_all_prs(
@@ -1025,15 +1077,8 @@ pub async fn fetch_all_prs(
     let exclusions = build_exclusions(hidden_orgs, hidden_repos);
 
     // Fetch PRs authored by the current user (also retrieves viewer login).
-    let (
-        my_open,
-        my_recently_merged,
-        my_recently_closed,
-        commented_pr_urls,
-        viewer_login,
-        viewer_avatar_url,
-    ) = fetch_prs_for_author(
-        &client,
+    let mine = fetch_prs_for_author(
+        client,
         token,
         "@me",
         merged_window_hours,
@@ -1045,65 +1090,70 @@ pub async fn fetch_all_prs(
     .await?;
 
     // Fetch PRs authored by watched users (single batched query).
-    let (mut watched_open, mut watched_recently_merged, mut watched_recently_closed) =
-        fetch_watched_users_prs(
-            &client,
-            token,
-            watched_users,
-            merged_window_hours,
-            show_recently_merged,
-            closed_window_hours,
-            show_recently_closed,
-            &exclusions,
-        )
-        .await
-        .unwrap_or_default();
+    let watched_users_prs = fetch_watched_users_prs(
+        client,
+        token,
+        watched_users,
+        merged_window_hours,
+        show_recently_merged,
+        closed_window_hours,
+        show_recently_closed,
+        &exclusions,
+    )
+    .await
+    .unwrap_or_default();
 
     // Fetch specifically watched PRs and (optionally) review requests in parallel
-    let (watched_pr_result, raw_review_requests) = tokio::join!(
-        fetch_prs_by_url(&client, token, watched_prs),
-        async {
+    let (watched_pr_result, review_request_result) =
+        tokio::join!(fetch_prs_by_url(client, token, watched_prs), async {
             if show_requests {
-                fetch_review_requests(&client, token, ignored_labels).await
+                fetch_review_requests(client, token, ignored_labels).await
             } else {
-                Ok(vec![])
+                Ok((vec![], vec![]))
             }
-        },
-    );
-    let (watched_pr_open, watched_pr_merged, watched_pr_closed) =
-        watched_pr_result.unwrap_or_default();
-    let raw_review_requests = raw_review_requests.unwrap_or_default();
-    let review_requests: Vec<PullRequest> =
-        raw_review_requests.iter().cloned().map(review_request_to_pr).collect();
-
-    watched_open.extend(watched_pr_open);
-    watched_recently_merged.extend(watched_pr_merged.clone());
-    watched_recently_closed.extend(watched_pr_closed.clone());
+        },);
+    let watched_by_url = watched_pr_result.unwrap_or_default();
+    let (raw_review_requests, request_issues) = review_request_result.unwrap_or_default();
+    let review_requests: Vec<PullRequest> = raw_review_requests
+        .iter()
+        .cloned()
+        .map(review_request_to_pr)
+        .collect();
 
     // Identify watched PRs that are older than 48h and should be removed
-    let mut expired_watched_prs = Vec::new();
-    for pr in watched_pr_merged.iter().chain(watched_pr_closed.iter()) {
-        if is_pr_older_than_48h(pr) {
-            expired_watched_prs.push(pr.url.clone());
-        }
-    }
+    let expired_watched_prs: Vec<String> = watched_by_url
+        .merged
+        .iter()
+        .chain(watched_by_url.closed.iter())
+        .filter(|pr| is_pr_older_than_48h(pr))
+        .map(|pr| pr.url.clone())
+        .collect();
+
+    let org_access_issues = [
+        watched_users_prs.access_issues,
+        watched_by_url.access_issues,
+        request_issues,
+    ]
+    .into_iter()
+    .fold(mine.access_issues, org_access::merge);
 
     Ok(FetchResult {
-        open: my_open,
-        recently_merged: my_recently_merged,
-        recently_closed: my_recently_closed,
-        watched_open,
-        watched_recently_merged,
-        watched_recently_closed,
+        open: mine.open,
+        recently_merged: mine.merged,
+        recently_closed: mine.closed,
+        watched_open: [watched_users_prs.open, watched_by_url.open].concat(),
+        watched_recently_merged: [watched_users_prs.merged, watched_by_url.merged].concat(),
+        watched_recently_closed: [watched_users_prs.closed, watched_by_url.closed].concat(),
         attention_urls: vec![],
         element_changes: std::collections::HashMap::new(),
         workflow_status: None,
         expired_watched_prs,
-        commented_pr_urls,
-        viewer_login,
-        viewer_avatar_url,
+        commented_pr_urls: mine.commented_urls,
+        viewer_login: mine.viewer_login,
+        viewer_avatar_url: mine.viewer_avatar_url,
         review_requests,
         review_requests_raw: raw_review_requests,
+        org_access_issues,
     })
 }
 
@@ -1117,7 +1167,7 @@ pub async fn fetch_workflow_status(
     org: &str,
     repo: &str,
     workflow_name: &str,
-) -> Result<Option<WorkflowStatus>, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<WorkflowFetch, Box<dyn std::error::Error + Send + Sync>> {
     let url = format!(
         "https://api.github.com/repos/{}/{}/actions/workflows/{}/runs?per_page=10",
         org, repo, workflow_name
@@ -1130,8 +1180,24 @@ pub async fn fetch_workflow_status(
         .send()
         .await?;
 
-    if !response.status().is_success() {
-        return Ok(None);
+    let status = response.status();
+    if !status.is_success() {
+        let sso_header = response
+            .headers()
+            .get("x-github-sso")
+            .and_then(|h| h.to_str().ok())
+            .map(String::from);
+        let body = response.text().await.unwrap_or_default();
+        eprintln!("[pronto] Workflow API returned {status} for {org}/{repo}");
+        return Ok(WorkflowFetch {
+            status: None,
+            access_issue: org_access::from_rest_response(
+                status.as_u16(),
+                sso_header.as_deref(),
+                &body,
+                org,
+            ),
+        });
     }
 
     let runs: WorkflowRunsResponse = response.json().await?;
@@ -1146,7 +1212,7 @@ pub async fn fetch_workflow_status(
     let text_run = runs.workflow_runs.first();
 
     let Some(run) = indicator_run.or(text_run) else {
-        return Ok(None);
+        return Ok(WorkflowFetch::default());
     };
 
     let conclusion = indicator_run
@@ -1163,14 +1229,24 @@ pub async fn fetch_workflow_status(
         })
         .unwrap_or_default();
 
-    Ok(Some(WorkflowStatus {
-        conclusion: conclusion.to_string(),
-        status,
-        workflow_name: workflow_name.to_string(),
-        repo: format!("{}/{}", org, repo),
-        updated_at: run.updated_at.clone(),
-        html_url: run.html_url.clone(),
-    }))
+    Ok(WorkflowFetch {
+        status: Some(WorkflowStatus {
+            conclusion: conclusion.to_string(),
+            status,
+            workflow_name: workflow_name.to_string(),
+            repo: format!("{}/{}", org, repo),
+            updated_at: run.updated_at.clone(),
+            html_url: run.html_url.clone(),
+        }),
+        access_issue: None,
+    })
+}
+
+/// Result of the workflow monitor's REST call: the status, or the org that blocked it.
+#[derive(Debug, Default)]
+pub struct WorkflowFetch {
+    pub status: Option<WorkflowStatus>,
+    pub access_issue: Option<OrgAccessIssue>,
 }
 
 pub async fn fetch_releases_from_github(

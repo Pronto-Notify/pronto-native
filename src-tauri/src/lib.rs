@@ -4,6 +4,7 @@ pub mod updater;
 #[cfg(target_os = "macos")]
 pub mod macos_notify;
 pub mod notification;
+pub mod org_access;
 pub mod tray;
 pub mod types;
 
@@ -258,6 +259,11 @@ fn pr_snapshot(result: &github::FetchResult) -> String {
             thread_comments,
         );
         let _ = write!(s, "{}:checks={}\n", pr.url, checks_state);
+    }
+    // Blocked orgs are part of what the popup shows: an approval must trigger a re-render.
+    for issue in &result.org_access_issues {
+        let org = issue.org.as_deref().unwrap_or("");
+        let _ = writeln!(s, "access:{:?}:{org}", issue.kind);
     }
     s
 }
@@ -646,9 +652,10 @@ async fn fetch_all_prs(app: tauri::AppHandle) -> Result<github::FetchResult, Str
     auto_watch_commented_prs(&state, &app, &result.commented_pr_urls);
     result = filter_hidden_prs(result, &fs.hidden_prs);
 
-    if let Some(wf) =
-        fetch_workflow_if_enabled(&state.http_client, &token, &fs.workflow_settings).await
-    {
+    let workflow =
+        fetch_workflow_if_enabled(&state.http_client, &token, &fs.workflow_settings).await;
+    result = with_workflow_access_issue(result, &workflow);
+    if let Some(wf) = workflow.status {
         check_workflow_attention(&app, &wf, false);
         result.workflow_status = Some(wf);
     }
@@ -774,13 +781,13 @@ async fn fetch_workflow_if_enabled(
     client: &reqwest::Client,
     token: &str,
     settings: &Settings,
-) -> Option<github::WorkflowStatus> {
+) -> github::WorkflowFetch {
     if !settings.workflow_monitor_enabled
         || settings.workflow_org.is_empty()
         || settings.workflow_repo.is_empty()
         || settings.workflow_name.is_empty()
     {
-        return None;
+        return github::WorkflowFetch::default();
     }
     github::fetch_workflow_status(
         client,
@@ -790,8 +797,22 @@ async fn fetch_workflow_if_enabled(
         &settings.workflow_name,
     )
     .await
-    .ok()
-    .flatten()
+    .unwrap_or_else(|e| {
+        eprintln!("[pronto] Workflow fetch failed: {e}");
+        github::WorkflowFetch::default()
+    })
+}
+
+/// Add the workflow monitor's access issue (if any) to a fetch result.
+fn with_workflow_access_issue(
+    result: github::FetchResult,
+    workflow: &github::WorkflowFetch,
+) -> github::FetchResult {
+    let extra: Vec<_> = workflow.access_issue.iter().cloned().collect();
+    github::FetchResult {
+        org_access_issues: org_access::merge(result.org_access_issues, extra),
+        ..result
+    }
 }
 
 /// Parse a shortcut string like "Super+Ctrl+P" into (Modifiers, Code)
@@ -1287,11 +1308,15 @@ fn update_global_shortcuts(
                     cleanup_expired_watched_prs(&state, &h, &result.expired_watched_prs);
                     auto_watch_commented_prs(&state, &h, &result.commented_pr_urls);
                     let result = filter_hidden_prs(result, &fs.hidden_prs);
+                    let workflow = fetch_workflow_if_enabled(
+                        &state.http_client,
+                        &token,
+                        &fs.workflow_settings,
+                    )
+                    .await;
+                    let result = with_workflow_access_issue(result, &workflow);
 
-                    if let Some(wf) =
-                        fetch_workflow_if_enabled(&state.http_client, &token, &fs.workflow_settings)
-                            .await
-                    {
+                    if let Some(wf) = workflow.status {
                         let mut result_with_wf = result;
                         result_with_wf.workflow_status = Some(wf.clone());
                         let _wf_attention = check_workflow_attention(&h, &wf, fs.notify);
@@ -1410,10 +1435,14 @@ async fn poll_prs(app: tauri::AppHandle) {
                     cleanup_expired_watched_prs(&state, &app, &result.expired_watched_prs);
                     auto_watch_commented_prs(&state, &app, &result.commented_pr_urls);
                     result = filter_hidden_prs(result, &fs.hidden_prs);
-                    if let Some(wf) =
-                        fetch_workflow_if_enabled(&state.http_client, &token, &fs.workflow_settings)
-                            .await
-                    {
+                    let workflow = fetch_workflow_if_enabled(
+                        &state.http_client,
+                        &token,
+                        &fs.workflow_settings,
+                    )
+                    .await;
+                    result = with_workflow_access_issue(result, &workflow);
+                    if let Some(wf) = workflow.status {
                         let wf_attention = check_workflow_attention(&app, &wf, false);
                         result.workflow_status = Some(wf);
                         let (pr_result, changed) = process_result(&app, result, false);
@@ -1478,11 +1507,12 @@ async fn poll_prs(app: tauri::AppHandle) {
                 cleanup_expired_watched_prs(&state, &app, &result.expired_watched_prs);
                 auto_watch_commented_prs(&state, &app, &result.commented_pr_urls);
                 result = filter_hidden_prs(result, &fs.hidden_prs);
-
-                let (changed, pr_result) = if let Some(wf) =
+                let workflow =
                     fetch_workflow_if_enabled(&state.http_client, &token, &fs.workflow_settings)
-                        .await
-                {
+                        .await;
+                result = with_workflow_access_issue(result, &workflow);
+
+                let (changed, pr_result) = if let Some(wf) = workflow.status {
                     let wf_attention = check_workflow_attention(&app, &wf, fs.notify);
                     result.workflow_status = Some(wf);
                     let (pr_result, changed) = process_result(&app, result, fs.notify);
@@ -1757,5 +1787,50 @@ mod auto_watch_tests {
         let existing = s(&["a", "b"]);
         let out = compute_new_auto_watches(&candidates, &existing, &[]);
         assert!(out.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod org_access_wiring_tests {
+    use super::{pr_snapshot, with_workflow_access_issue};
+    use crate::github::{github_tests::make_fetch_result, WorkflowFetch};
+    use crate::org_access::{OrgAccessIssue, OrgAccessKind};
+
+    fn oauth(org: &str) -> OrgAccessIssue {
+        OrgAccessIssue::new(Some(org.to_string()), OrgAccessKind::OauthRestricted)
+    }
+
+    #[test]
+    fn workflow_issue_is_added_once() {
+        let result = github_result(vec![oauth("acme")]);
+        let workflow = WorkflowFetch {
+            status: None,
+            access_issue: Some(oauth("acme")),
+        };
+        assert_eq!(
+            with_workflow_access_issue(result, &workflow).org_access_issues,
+            vec![oauth("acme")]
+        );
+    }
+
+    #[test]
+    fn workflow_without_issue_leaves_result_alone() {
+        let result = github_result(vec![oauth("acme")]);
+        let out = with_workflow_access_issue(result, &WorkflowFetch::default());
+        assert_eq!(out.org_access_issues, vec![oauth("acme")]);
+    }
+
+    #[test]
+    fn snapshot_changes_when_an_org_is_approved() {
+        let before = pr_snapshot(&github_result(vec![oauth("acme")]));
+        let after = pr_snapshot(&github_result(vec![]));
+        assert_ne!(before, after);
+    }
+
+    fn github_result(issues: Vec<OrgAccessIssue>) -> crate::github::FetchResult {
+        crate::github::FetchResult {
+            org_access_issues: issues,
+            ..make_fetch_result(vec![])
+        }
     }
 }

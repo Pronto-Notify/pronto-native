@@ -28,7 +28,7 @@ extern "C" {
     static kSecAttrAccess: CFStringRef;
 }
 
-const CLIENT_ID: &str = "Ov23ctX89W5ascyt1PIe";
+pub(crate) const CLIENT_ID: &str = "Ov23ctX89W5ascyt1PIe";
 const KEYCHAIN_SERVICE: &str = "com.pronto.desktop";
 const KEYCHAIN_USER: &str = "github-token";
 
