@@ -710,7 +710,37 @@ describe("showSettings", () => {
     expect(openPrBtn.textContent).toBe("\u23CE"); // formatKeybinding("Enter") -> "⏎"
 
     const globalToggleBtn = document.querySelector('[data-action="global_toggle"]') as HTMLElement;
-    expect(globalToggleBtn.textContent).toBe("Super+Ctrl+P"); // global shortcut, raw value
+    expect(globalToggleBtn.textContent).toBe("⌃⌘P"); // global shortcut, Mac glyphs
+    expect(globalToggleBtn.dataset.shortcut).toBe("Super+Ctrl+P"); // raw accelerator kept
+  });
+
+  it("shortcuts tab: rebinding a global shortcut shows glyphs but saves the accelerator", async () => {
+    await showSettings();
+    (document.querySelector('[data-tab="shortcuts"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="global_reload"]')).toBeTruthy();
+    });
+
+    mockInvoke.mockClear();
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_settings") return Promise.resolve(makeSettings());
+      return Promise.resolve(undefined);
+    });
+
+    const reloadBtn = document.querySelector('[data-action="global_reload"]') as HTMLElement;
+    reloadBtn.click();
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", metaKey: true, ctrlKey: true })
+    );
+
+    expect(reloadBtn.textContent).toBe("⌃⌘K");
+    await vi.waitFor(() => {
+      const call = mockInvoke.mock.calls.find((c) => c[0] === "update_settings");
+      expect(call).toBeTruthy();
+      const saved = (call![1] as { settings: Settings }).settings;
+      expect(saved.global_reload_shortcut).toBe("Super+Ctrl+K");
+      expect(saved.global_toggle_shortcut).toBe("Super+Ctrl+P");
+    });
   });
 
   it("shortcuts tab: replaces the previous tab's content (no stale panel)", async () => {
@@ -1411,7 +1441,8 @@ describe("showSettings", () => {
     }));
 
     expect(btn.classList.contains("capturing")).toBe(false);
-    expect(btn.textContent).toBe("Super+Shift+P");
+    expect(btn.dataset.shortcut).toBe("Super+Shift+P");
+    expect(btn.textContent).toBe("⇧⌘P");
 
     await vi.waitFor(() => {
       expect(mockInvoke).toHaveBeenCalledWith("update_settings", expect.anything());

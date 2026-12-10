@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Settings, NotificationPreferences } from "./types";
 import { updatesSettingsHtml, bindUpdatesSettings } from "./updates";
 import { setActiveTab } from "./tabs";
+import { formatGlobalShortcut } from "./shortcut-format";
 import {
   favoriteOrgs,
   favoriteRepos,
@@ -136,9 +137,9 @@ export async function autoSaveSettings() {
     workflow_repo: wfRepoEl?.value.trim() ?? currentSettings.workflow_repo,
     workflow_name: wfNameEl?.value.trim() ?? currentSettings.workflow_name,
     keybindings: kbToSave,
-    global_toggle_shortcut: globalToggleEl?.textContent ?? currentSettings.global_toggle_shortcut,
-    global_reload_shortcut: globalReloadEl?.textContent ?? currentSettings.global_reload_shortcut,
-    global_watch_shortcut: globalWatchEl?.textContent ?? currentSettings.global_watch_shortcut,
+    global_toggle_shortcut: globalToggleEl?.dataset.shortcut ?? currentSettings.global_toggle_shortcut,
+    global_reload_shortcut: globalReloadEl?.dataset.shortcut ?? currentSettings.global_reload_shortcut,
+    global_watch_shortcut: globalWatchEl?.dataset.shortcut ?? currentSettings.global_watch_shortcut,
     // Use module-level state — always current regardless of which tab is rendered
     notification_prefs_owned: { ..._notifPrefsOwned },
     notification_prefs_watched: { ..._notifPrefsWatched },
@@ -190,6 +191,31 @@ function startKeyCapture(
   };
 
   document.addEventListener("keydown", handler);
+}
+
+const DEFAULT_GLOBAL_SHORTCUTS = {
+  global_toggle: "Super+Ctrl+P",
+  global_reload: "Super+Ctrl+R",
+  global_watch: "Super+Ctrl+L",
+} as const;
+
+// The button keeps the raw accelerator in data-shortcut (what gets saved and
+// what Rust parses) and shows the Mac glyph form (⌃⌘P) as its text.
+function showGlobalShortcut(button: HTMLElement, accelerator: string) {
+  button.dataset.shortcut = accelerator;
+  button.textContent = formatGlobalShortcut(accelerator);
+}
+
+function fillGlobalShortcutButtons(settings: Settings) {
+  const stored: Record<keyof typeof DEFAULT_GLOBAL_SHORTCUTS, string | undefined> = {
+    global_toggle: settings.global_toggle_shortcut,
+    global_reload: settings.global_reload_shortcut,
+    global_watch: settings.global_watch_shortcut,
+  };
+  for (const [action, fallback] of Object.entries(DEFAULT_GLOBAL_SHORTCUTS)) {
+    const button = document.querySelector<HTMLElement>(`.global-kb-key[data-action="${action}"]`);
+    if (button) showGlobalShortcut(button, stored[action as keyof typeof stored] || fallback);
+  }
 }
 
 function startGlobalShortcutCapture(
@@ -686,15 +712,15 @@ export async function showSettings(initialTab?: string, focusId?: string) {
             <div class="kb-table">
               <div class="kb-row">
                 <span class="kb-label">Toggle popup</span>
-                <button class="kb-key global-kb-key" data-action="global_toggle">${freshSettings.global_toggle_shortcut || "Super+Ctrl+P"}</button>
+                <button class="kb-key global-kb-key" data-action="global_toggle"></button>
               </div>
               <div class="kb-row">
                 <span class="kb-label">Reload</span>
-                <button class="kb-key global-kb-key" data-action="global_reload">${freshSettings.global_reload_shortcut || "Super+Ctrl+R"}</button>
+                <button class="kb-key global-kb-key" data-action="global_reload"></button>
               </div>
               <div class="kb-row">
                 <span class="kb-label">Watch PR from clipboard</span>
-                <button class="kb-key global-kb-key" data-action="global_watch">${freshSettings.global_watch_shortcut || "Super+Ctrl+L"}</button>
+                <button class="kb-key global-kb-key" data-action="global_watch"></button>
               </div>
             </div>
           </div>
@@ -733,6 +759,7 @@ export async function showSettings(initialTab?: string, focusId?: string) {
             </div>
           </div>
         `;
+        fillGlobalShortcutButtons(freshSettings);
         setupKeybindingListeners();
         break;
 
@@ -774,7 +801,7 @@ export async function showSettings(initialTab?: string, focusId?: string) {
     contentArea.querySelectorAll(".global-kb-key").forEach((btn) => {
       btn.addEventListener("click", () => {
         startGlobalShortcutCapture(btn as HTMLElement, (shortcut: string) => {
-          (btn as HTMLElement).textContent = shortcut;
+          showGlobalShortcut(btn as HTMLElement, shortcut);
           autoSaveSettings();
         });
       });
