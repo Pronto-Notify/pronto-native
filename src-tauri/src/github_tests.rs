@@ -71,6 +71,7 @@ pub fn make_fetch_result(open: Vec<PullRequest>) -> FetchResult {
         viewer_avatar_url: String::new(),
         review_requests: vec![],
         review_requests_raw: vec![],
+        org_access_issues: vec![],
     }
 }
 
@@ -694,3 +695,99 @@ fn build_label_exclusions_multiple_labels() {
     );
 }
 
+// ── Org access: null nodes + error collection ────────────────────────────────
+
+use crate::org_access::{OrgAccessIssue, OrgAccessKind};
+use serde_json::json;
+
+const OAUTH_RESTRICTED_MSG: &str = "Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.";
+const SAML_MSG: &str = "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.";
+
+fn pr_json(url: &str, owner: &str) -> serde_json::Value {
+    json!({
+        "title": "T", "url": url, "state": "OPEN", "merged": false, "isDraft": false,
+        "createdAt": "2026-12-01T00:00:00Z",
+        "repository": { "name": "repo", "owner": { "login": owner } },
+        "reviews": { "totalCount": 0 },
+        "comments": { "totalCount": 0, "nodes": [] },
+        "reviewThreads": { "nodes": [] },
+        "commits": { "nodes": [] },
+        "author": { "login": "me" }
+    })
+}
+
+#[test]
+fn search_result_skips_null_nodes() {
+    let value = json!({ "nodes": [null, pr_json("https://github.com/o/r/pull/1", "o")] });
+    let result: SearchResult = serde_json::from_value(value).unwrap();
+    assert_eq!(result.nodes.len(), 1);
+}
+
+#[test]
+fn review_request_search_skips_null_nodes() {
+    let value = json!({ "nodes": [null] });
+    let result: ReviewRequestSearchResult = serde_json::from_value(value).unwrap();
+    assert!(result.nodes.is_empty());
+}
+
+#[test]
+fn url_search_skips_null_nodes() {
+    let value = json!({ "nodes": [null, { "url": "https://github.com/o/r/pull/2" }] });
+    let result: UrlSearchResult = serde_json::from_value(value).unwrap();
+    assert_eq!(result.nodes.len(), 1);
+}
+
+#[test]
+fn prs_by_url_response_reports_blocked_orgs_and_keeps_the_rest() {
+    let response = json!({
+        "data": {
+            "pr0": null,
+            "pr1": { "pullRequest": pr_json("https://github.com/ok/r/pull/3", "ok") },
+            "pr2": null
+        },
+        "errors": [
+            { "type": "FORBIDDEN", "path": ["pr0"], "message": SAML_MSG },
+            { "type": "FORBIDDEN", "path": ["pr2"], "message": OAUTH_RESTRICTED_MSG }
+        ]
+    });
+    let aliases = std::collections::HashMap::from([
+        ("pr0".to_string(), "bigco".to_string()),
+        ("pr1".to_string(), "ok".to_string()),
+        ("pr2".to_string(), "acme".to_string()),
+    ]);
+    let buckets = parse_prs_by_url_response(&response, &aliases, 3);
+    assert_eq!(buckets.open.len(), 1);
+    assert_eq!(
+        buckets.access_issues,
+        vec![
+            OrgAccessIssue::new(Some("bigco".into()), OrgAccessKind::SsoRequired),
+            OrgAccessIssue::new(Some("acme".into()), OrgAccessKind::OauthRestricted),
+        ]
+    );
+}
+
+#[test]
+fn watched_users_response_tolerates_null_nodes_and_reports_issues() {
+    let response = json!({
+        "data": { "u0_open": { "nodes": [null, pr_json("https://github.com/o/r/pull/4", "o")] } },
+        "errors": [{ "type": "FORBIDDEN", "path": ["u0_open", "nodes", 0], "message": SAML_MSG }]
+    });
+    let buckets = parse_watched_users_response(&response, 1);
+    assert_eq!(buckets.open.len(), 1);
+    assert_eq!(
+        buckets.access_issues,
+        vec![OrgAccessIssue::new(None, OrgAccessKind::SsoRequired)]
+    );
+}
+
+#[test]
+fn fetch_result_serializes_org_access_issues() {
+    let mut result = make_fetch_result(vec![]);
+    result.org_access_issues = vec![OrgAccessIssue::new(
+        Some("acme".into()),
+        OrgAccessKind::OauthRestricted,
+    )];
+    let value = serde_json::to_value(&result).unwrap();
+    assert_eq!(value["org_access_issues"][0]["org"], "acme");
+    assert_eq!(value["org_access_issues"][0]["kind"], "oauth_restricted");
+}

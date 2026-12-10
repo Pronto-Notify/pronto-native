@@ -119,6 +119,16 @@ export interface FetchResult {
   viewer_login: string;
   viewer_avatar_url: string;
   review_requests: PullRequest[];
+  /** Orgs that hid PRs from this fetch (OAuth App restrictions or SAML SSO). */
+  org_access_issues?: OrgAccessIssue[];
+}
+
+export type OrgAccessKind = "oauth_restricted" | "sso_required";
+
+export interface OrgAccessIssue {
+  org: string | null;
+  kind: OrgAccessKind;
+  help_url: string;
 }
 
 export interface DeviceCodeResponse {

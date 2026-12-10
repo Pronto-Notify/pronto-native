@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Settings, TabName } from "./types";
+import { renderOrgAccessNotice, bindOrgAccessNotice } from "./org-access";
 import {
   currentResult,
   currentAttentionUrls,
@@ -104,7 +105,7 @@ export function renderActiveTab() {
   if (!currentResult) return;
   setFocusIndex(-1);
   const content = document.getElementById("content")!;
-  let html = "";
+  let html = renderOrgAccessNotice(currentResult.org_access_issues ?? []);
 
   if (activeTab === "mine") {
     const prs = currentResult.open;
@@ -432,6 +433,8 @@ function updateWatchFilterBadges() {
 
 export function bindContentEvents(container: HTMLElement) {
   const readyToHover = Date.now();
+
+  bindOrgAccessNotice(container);
 
   // Tab hint: open settings or dismiss
   container.querySelector<HTMLElement>('[data-action="open-settings"]')?.addEventListener("click", (e) => {

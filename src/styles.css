@@ -1829,6 +1829,14 @@ details[open] > .section-header .accordion-chevron::before {
   color: var(--text-tertiary);
 }
 
+.login-org-hint {
+  max-width: 300px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
 .login-btn {
   padding: 10px var(--space-8);
   background-color: var(--text-primary);
@@ -2352,6 +2360,20 @@ details[open] > .section-header .accordion-chevron::before {
 
 .tab-hint-dismiss:hover {
   opacity: 1;
+}
+
+.org-access-notice {
+  text-align: left;
+  line-height: 1.4;
+}
+
+.org-access-line + .org-access-line {
+  margin-top: var(--space-2);
+}
+
+.org-access-notice strong {
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 
 /* ============================================================

@@ -341,6 +341,16 @@ describe("startLogin", () => {
     expect(document.getElementById("oauth-back-btn")).not.toBeNull();
   });
 
+  it("device code view tells org members to grant or request access", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(makeDeviceCodeResponse());
+
+    await startLogin();
+
+    expect(document.querySelector(".login-org-hint")!.textContent).toBe(
+      "In an organization? On GitHub's page, click Grant or Request next to it, or its private PRs won't show.",
+    );
+  });
+
   it("device code click copies to clipboard", async () => {
     const resp = makeDeviceCodeResponse();
     vi.mocked(invoke).mockResolvedValueOnce(resp);
