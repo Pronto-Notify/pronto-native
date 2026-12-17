@@ -883,7 +883,11 @@ fn set_frame_below_tray_sized_with_gap(
 ) {
     let (tray_x, tray_y, tray_w, _) = tray_frame;
 
-    let popup_x = tray_x + tray_w / 2.0 - win_w / 2.0;
+    let centered_x = tray_x + tray_w / 2.0 - win_w / 2.0;
+    let popup_x = match screen_x_bounds_for_point(tray_x + tray_w / 2.0) {
+        Some((min_x, max_x)) => clamp_popup_x(centered_x, win_w, min_x, max_x),
+        None => centered_x,
+    };
     // In AppKit coords, tray_y is the bottom of the tray window.
     // The window's top should be at tray_y - top_gap, so its origin
     // (bottom-left) is at tray_y - top_gap - win_h.
@@ -899,6 +903,26 @@ fn set_frame_below_tray_sized_with_gap(
         );
         ns_win.setFrame_display(frame, true);
     }
+}
+
+/// Horizontal bounds `(min_x, max_x)` in AppKit points of the screen whose
+/// frame contains `x`. Returns `None` off the main thread or if no screen matches.
+#[cfg(target_os = "macos")]
+fn screen_x_bounds_for_point(x: f64) -> Option<(f64, f64)> {
+    let mtm = objc2::MainThreadMarker::new()?;
+    let screens = objc2_app_kit::NSScreen::screens(mtm);
+    (0..screens.len())
+        .map(|i| screens.objectAtIndex(i).frame())
+        .find(|f| x >= f.origin.x && x < f.origin.x + f.size.width)
+        .map(|f| (f.origin.x, f.origin.x + f.size.width))
+}
+
+/// Shift a window's x origin so the window stays within `[min_x, max_x]`.
+/// Overflow on the left aligns to `min_x`; overflow on the right aligns to
+/// `max_x`. A window wider than the screen aligns to `min_x`.
+fn clamp_popup_x(x: f64, win_w: f64, min_x: f64, max_x: f64) -> f64 {
+    let right_aligned = (max_x - win_w).min(x);
+    right_aligned.max(min_x)
 }
 
 /// Restore the positioner plugin's tray state to the real primary-screen
@@ -1053,5 +1077,36 @@ pub fn update_tray_icon(app: &AppHandle, attention: bool) {
         } else {
             let _ = tray.set_icon_templated(Some(load_tray_icon()));
         }
+    }
+}
+
+#[cfg(test)]
+mod clamp_popup_x_tests {
+    use super::clamp_popup_x;
+
+    #[test]
+    fn keeps_centered_position_when_it_fits() {
+        assert_eq!(clamp_popup_x(100.0, 480.0, 0.0, 1440.0), 100.0);
+    }
+
+    #[test]
+    fn aligns_to_left_edge_when_overflowing_left() {
+        assert_eq!(clamp_popup_x(-150.0, 480.0, 0.0, 1440.0), 0.0);
+    }
+
+    #[test]
+    fn aligns_to_right_edge_when_overflowing_right() {
+        assert_eq!(clamp_popup_x(1200.0, 480.0, 0.0, 1440.0), 960.0);
+    }
+
+    #[test]
+    fn respects_secondary_screen_origin() {
+        assert_eq!(clamp_popup_x(1300.0, 480.0, 1440.0, 3360.0), 1440.0);
+        assert_eq!(clamp_popup_x(-2000.0, 480.0, -1920.0, 0.0), -1920.0);
+    }
+
+    #[test]
+    fn window_wider_than_screen_aligns_left() {
+        assert_eq!(clamp_popup_x(50.0, 800.0, 0.0, 600.0), 0.0);
     }
 }
