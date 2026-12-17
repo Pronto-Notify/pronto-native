@@ -6,6 +6,16 @@ on:
   pull_request:
     branches: [master]
 
+# A newer push to the same PR or branch cancels the older run, so stale runs
+# don't hold one of the scarce macOS runners.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   frontend:
     name: Frontend
@@ -21,9 +31,32 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 
+  # Decides on a cheap ubuntu runner whether the Rust job is needed at all.
+  # The macOS arm64 pool is often short of capacity: jobs queue, or GitHub
+  # cancels them after 15 min ("not acquired by Runner"). Frontend-only and
+  # npm Dependabot PRs shouldn't wait for it.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            rust:
+              - 'src-tauri/**'
+              - '.github/workflows/ci.yml'
+
+  # Required check. When skipped (no Rust change), GitHub counts it as passing.
   rust:
     name: Rust
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
