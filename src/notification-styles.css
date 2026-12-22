@@ -1,0 +1,462 @@
+/* ============================================================
+   FONT FACE
+   ============================================================ */
+
+@font-face {
+  font-family: "Figtree";
+  src: url("/fonts/Figtree-Variable.ttf") format("truetype");
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ============================================================
+   DESIGN TOKENS
+   Duplicated from main styles.css — this is a separate window.
+   ============================================================ */
+
+:root {
+  /* ── Surfaces ── */
+  --surface-base: #111113;
+  --surface-1: #1A1A1D;
+  --surface-2: #222226;
+  --surface-3: #2A2A2F;
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-active: rgba(255, 255, 255, 0.10);
+
+  /* ── Text ── */
+  --text-primary: #EDEDF0;
+  --text-secondary: #9D9DA6;
+  --text-tertiary: #9191A0;
+  --text-inverse: #111113;
+
+  /* ── Borders ── */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  /* ── Brand / Attention ── */
+  --color-attention: #D4A017;
+  --color-attention-bg: rgba(212, 160, 23, 0.15);
+  --color-attention-text: #E8B84A;
+
+  /* ── Semantic: Success ── */
+  --color-success: #2DA44E;
+  --color-success-bg: rgba(45, 164, 78, 0.15);
+  --color-success-text: #3FB950;
+
+  /* ── Semantic: Danger ── */
+  --color-danger: #DA3633;
+  --color-danger-bg: rgba(218, 54, 51, 0.15);
+  --color-danger-text: #F85149;
+
+  /* ── Semantic: Info ── */
+  --color-info: #388BFD;
+  --color-info-bg: rgba(56, 139, 253, 0.15);
+  --color-info-text: #58A6FF;
+
+  /* ── Semantic: Neutral ── */
+  --color-neutral: #6E7681;
+  --color-neutral-bg: rgba(110, 118, 129, 0.15);
+  --color-neutral-text: #8B949E;
+
+  /* ── Typography ── */
+  --font-ui: "Figtree", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Fira Code", "Cascadia Code", monospace;
+
+  /* ── Spacing ── */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --space-8: 24px;
+
+  /* ── Radius ── */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-full: 999px;
+}
+
+/* ============================================================
+   BASE STYLES
+   ============================================================ */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#notification-stack {
+  position: fixed;
+  top: 8px;
+  right: 16px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ============================================================
+   CARD BASE
+   ============================================================ */
+
+.notification-card {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-xl);
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+  touch-action: pan-x;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.notification-card:hover {
+  transform: scale(1.01);
+}
+
+/* ============================================================
+   GLASS STYLE
+   ============================================================ */
+
+.notification-card.glass {
+  background: var(--surface-1);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  border-left: 3px solid transparent;
+}
+
+.notification-card.glass.attention {
+  border-left-color: var(--color-attention);
+}
+
+.notification-card.glass.success {
+  border-left-color: var(--color-success);
+}
+
+.notification-card.glass.danger {
+  border-left-color: var(--color-danger);
+}
+
+.notification-card.glass.info {
+  border-left-color: var(--color-info);
+}
+
+.notification-card.glass.neutral {
+  border-left-color: var(--color-neutral);
+}
+
+/* ============================================================
+   COMPACT STYLE
+   ============================================================ */
+
+.notification-card.compact {
+  background: var(--surface-1);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  padding: 8px 12px;
+  border-left: 3px solid transparent;
+}
+
+.notification-card.compact.attention {
+  border-left-color: var(--color-attention);
+}
+
+.notification-card.compact.success {
+  border-left-color: var(--color-success);
+}
+
+.notification-card.compact.danger {
+  border-left-color: var(--color-danger);
+}
+
+.notification-card.compact.info {
+  border-left-color: var(--color-info);
+}
+
+.notification-card.compact.neutral {
+  border-left-color: var(--color-neutral);
+}
+
+/* ============================================================
+   ICON
+   ============================================================ */
+
+.notif-icon {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* Glass icon: colored background + colored text */
+.glass .notif-icon.attention {
+  background: var(--color-attention-bg);
+  color: var(--color-attention-text);
+}
+
+.glass .notif-icon.success {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+.glass .notif-icon.danger {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+.glass .notif-icon.info {
+  background: var(--color-info-bg);
+  color: var(--color-info-text);
+}
+
+.glass .notif-icon.neutral {
+  background: var(--color-neutral-bg);
+  color: var(--color-neutral-text);
+}
+
+/* Compact icon: no background, just colored text */
+.compact .notif-icon {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  background: transparent;
+  font-size: 13px;
+}
+
+.compact .notif-icon.attention {
+  color: var(--color-attention-text);
+}
+
+.compact .notif-icon.success {
+  color: var(--color-success-text);
+}
+
+.compact .notif-icon.danger {
+  color: var(--color-danger-text);
+}
+
+.compact .notif-icon.info {
+  color: var(--color-info-text);
+}
+
+.compact .notif-icon.neutral {
+  color: var(--color-neutral-text);
+}
+
+/* ============================================================
+   BODY
+   ============================================================ */
+
+.notif-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notif-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact .notif-title {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.notif-message {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+}
+
+.compact .notif-message {
+  font-size: 10px;
+}
+
+/* ============================================================
+   TIMESTAMP
+   ============================================================ */
+
+.notif-trailing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+.notif-time {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  opacity: 0.6;
+  white-space: nowrap;
+}
+
+/* ============================================================
+   DISMISS BUTTON
+   ============================================================ */
+
+.notif-dismiss {
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  opacity: 0.4;
+  transition: opacity 0.15s ease, background 0.15s ease;
+  padding: 0;
+  line-height: 1;
+}
+
+.notif-dismiss:hover {
+  opacity: 1;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+/* ============================================================
+   ACTION BUTTONS
+   ============================================================ */
+
+.notif-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.notif-actions button {
+  font-size: 10px;
+  font-family: var(--font-ui);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+  line-height: 1.4;
+}
+
+.notif-actions button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.notif-actions button.primary {
+  background: var(--color-info-bg);
+  color: var(--color-info-text);
+  border-color: var(--color-info);
+}
+
+.notif-actions button.primary:hover {
+  background: var(--color-info);
+  color: var(--text-inverse);
+}
+
+/* ============================================================
+   PROGRESS BAR
+   ============================================================ */
+
+.notif-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  transition: width 0.1s linear;
+  border-radius: 0 1px 0 0;
+}
+
+.notif-progress.attention {
+  background: var(--color-attention);
+}
+
+.notif-progress.success {
+  background: var(--color-success);
+}
+
+.notif-progress.danger {
+  background: var(--color-danger);
+}
+
+.notif-progress.info {
+  background: var(--color-info);
+}
+
+.notif-progress.neutral {
+  background: var(--color-neutral);
+}
+
+/* ============================================================
+   ANIMATIONS
+   ============================================================ */
+
+@keyframes slide-in {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes slide-out {
+  from {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(120%);
+    opacity: 0;
+  }
+}
+
+.notification-card.entering {
+  animation: slide-in 300ms ease-out forwards;
+}
+
+.notification-card.exiting {
+  animation: slide-out 250ms ease-in forwards;
+  pointer-events: none;
+}
